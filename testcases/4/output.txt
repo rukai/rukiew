@@ -1,0 +1,12 @@
+===lib.rs
+>>> Do not show any module level `use` statements but if a glob import is used include an addition chunk as below
++use serde::*;
+>>> display ellipsis if there are other use's in this module
+…
+
+===lib.rs
+>>> display ellipsis if there are other constants before this one in the module
+…
++const BAR: i32 = 1;
+>>> display ellipsis if there are other constants after this one in the module
+…

@@ -1,0 +1,21 @@
+struct Person {
+    name: String,
+    age: i32
+}
+
+impl Person {
+    >>> syntactically the same as the previous get_age, so doesnt show up in diff
+    fn get_age(&self) -> i32 {
+         self.age
+    }
+    
+    fn greet(&self, other: &str) -> String {
+        format!("{} says hi to {other}", self.name)
+    }
+
+    fn describe(&self) -> String {
+        let name = &self.name;
+        let age = &self.age;
+        format!("{name} is {age} years old")
+    }
+}

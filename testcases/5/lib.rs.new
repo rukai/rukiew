@@ -1,0 +1,28 @@
+>>> top level functions are reordered
+pub fn triple(x: u32) -> u32 {
+    x * 3
+}
+
+pub fn double(x: u32) -> u32 {
+    x * 2
+}
+
+>>> methods within an impl block are reordered
+impl Counter {
+    pub fn get(&self) -> u32 {
+        self.count
+    }
+
+    pub fn new() -> Self {
+        Counter { count: 0 }
+    }
+
+    pub fn increment(&mut self) {
+        self.count += 1;
+    }
+}
+
+>>> a struct is moved below its impl block
+pub struct Counter {
+    count: u32,
+}

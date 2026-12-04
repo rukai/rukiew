@@ -1,0 +1,12 @@
+struct Person {
+    name: String,
+    age: i32
+}
+
+impl Person {
+    fn get_age(&self) -> i32 { self.age }
+
+    fn greet(&self) -> String {
+        format!("{} says hi", self.name)
+    }
+}

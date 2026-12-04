@@ -1,0 +1,12 @@
+struct Person {
+    name: String,
+    age: i32
+}
+
+impl Person {
+    fn describe(&self) -> String {
+        let name = &self.name;
+        let age = &self.age;
+        format!("{name} is {age} years old")
+    }
+}

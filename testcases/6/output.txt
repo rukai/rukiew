@@ -1,0 +1,14 @@
+===lib.rs
+ pub fn summarize(items: &[Item], min: u64, max: u64) -> String {
+     >>> the chain is shown with its new line placement; only the added call is marked as an addition
+     let total: u64 = items
+         .iter()
++        .filter(|item| item.in_stock)
+         .map(|item| item.price)
+         .sum();
+     >>> `names` was only reflowed, so it is hidden
+     …
+     >>> the line is marked as an addition but only `&& !names.is_empty()` has a green background
++    let in_range = total > min && total < max && !names.is_empty();
+     …
+ }

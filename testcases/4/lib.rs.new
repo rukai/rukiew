@@ -1,0 +1,7 @@
+use serde::*;
+use foo::Foo;
+
+const BAR_OLD: i32 = 0;
+const BAR: i32 = 1;
+
+fn foo() {}

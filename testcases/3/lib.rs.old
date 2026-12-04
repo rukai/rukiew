@@ -1,0 +1,43 @@
+enum KeyboardKey {
+    A,
+    B,
+    C,
+    D,
+    E,
+    F
+}
+
+impl KeyboardKey {
+    fn print(&self) {
+        match self {
+            KeyboardKey::A => println!("a"),
+            KeyboardKey::B => println!("b"),
+            KeyboardKey::C => println!("c"),
+            KeyboardKey::D => println!("c"),
+            KeyboardKey::E => println!("e"),
+            KeyboardKey::F => println!("f"),
+        }
+    }
+
+    fn strange_print(&self, foo: i32) {
+        match self {
+            KeyboardKey::A if foo > 10 => println!("a"),
+            KeyboardKey::B => println!("b"),
+            KeyboardKey::C => println!("c"),
+            KeyboardKey::D => println!("d"),
+            KeyboardKey::E => {
+                let bar = foo + 1;
+                if bar == 30 {
+                    println!("30!");
+                }
+                if bar == 40 {
+                    for i in 0..10 {
+                        println!("something strange {foo}");
+                    }
+                }
+            }
+            KeyboardKey::F => println!("f"),
+            _ => panic!()
+        }
+    }
+}
