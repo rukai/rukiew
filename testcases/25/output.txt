@@ -1,0 +1,66 @@
+===lib.rs
+ mod example {
+     >>> a derive list is a list like any other, the added element takes the separator next to it
+     >>> Point changed, so it is shown once, and its changed impl block follows it
+~    #[derive(Debug{+, Clone+})]
+     pub struct Point {
+         pub x: i32,
+         pub y: i32,
+     }
+
+     impl Point {
+         >>> an item's attributes and its opening line are always shown together
+         >>> the body is not in the same block as the change, so it follows the 6 line rule and is shown in full
++        #[must_use]
+         pub fn length(&self) -> f64 {
+             let x = f64::from(self.x);
+             let y = f64::from(self.y);
+             (x * x + y * y).sqrt()
+         }
+
+         …
+     }
+
+~    #[derive(Debug, Clone[-, Copy-], PartialEq{+, Default+})]
+     pub enum Color {
+         >>> an attribute on a variant is part of that variant
++        #[default]
+         Red,
+         Green,
+         Blue,
+     }
+
+     >>> the derive list is shown in its new layout, only the added element is marked
+     #[derive(
+         Clone,
+         Debug,
++        Default,
+         PartialEq,
+         Eq,
+         serde::Serialize,
+         serde::Deserialize,
+         schemars::JsonSchema,
+     )]
+     pub struct Settings {
+         pub name: String,
++        #[serde(default)]
+         pub verbose: bool,
+         >>> string literals in attributes are diffed as words like any other string literal
+~        #[serde(rename = "[-lvl-]{+log_level+}")]
+         pub level: u8,
+     }
+
+~    #[cfg(feature = "[-legacy-]{+compat+}")]
+     pub fn legacy_name() -> &'static str {
+         "legacy"
+     }
+
+     >>> the body is more than 6 lines, so it is elided
+-    #[deprecated(note = "use new_helper")]
+     pub fn old_helper(values: &[u32]) -> u32 {
+         …
+     }
+
+     >>> Request only had its derive list reformatted, so it is not shown
+     …
+ }

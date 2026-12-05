@@ -1,0 +1,6 @@
+>>> an inner attribute is changed
+#![allow(clippy::needless_return, clippy::missing_panics_doc)]
+
+pub fn add(a: u32, b: u32) -> u32 {
+    return a + b;
+}

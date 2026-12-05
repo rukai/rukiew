@@ -1,0 +1,48 @@
+===lib.rs
+ mod example {
+     >>> inner attributes are attributes of the module, they are shown first inside its block
+     >>> they are an ordered list like constants, so the unchanged attribute next to the change is shown as context
+     #![allow(dead_code)]
++    #![warn(missing_docs)]
+
+     >>> derives are ordered, so a reordered derive is a removal at its old position and an addition at its new position
+     >>> the added element at the start takes the separator after it, the removed element at the end takes the separator before it
+~    #[derive({+Clone, +}Debug[-, Clone-])]
+     pub struct Point {
+         pub x: i32,
+         pub y: i32,
+     }
+
+     >>> attributes are ordered, so a reordered attribute is a removal at its old position and an addition at its new position
+-    #[derive(Debug)]
+     #[repr(C)]
++    #[derive(Debug)]
+     pub struct Header {
+         pub magic: u32,
+         pub len: u32,
+     }
+
+     >>> attributes are compared as written, so merging two derive attributes is a change even though it means the same thing
+~    #[derive(Debug{+, Clone+})]
+-    #[derive(Clone)]
+     pub struct Token {
+         pub text: String,
+     }
+
+     #[cfg(test)]
+     mod tests {
++        #![allow(clippy::unwrap_used)]
+
+         >>> unchanged inner attributes are not marked by this `…`, only the hidden items are
+         …
+     }
+
+     …
+ }
+
+===util.rs
+ mod example::util {
+~    #![allow(clippy::needless_return{+, clippy::missing_panics_doc+})]
+
+     …
+ }

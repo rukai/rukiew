@@ -1,0 +1,72 @@
+>>> a derive is added
+#[derive(Debug, Clone)]
+pub struct Point {
+    pub x: i32,
+    pub y: i32,
+}
+
+impl Point {
+    >>> an attribute is added to a method
+    #[must_use]
+    pub fn length(&self) -> f64 {
+        let x = f64::from(self.x);
+        let y = f64::from(self.y);
+        (x * x + y * y).sqrt()
+    }
+
+    pub fn origin() -> Self {
+        Point { x: 0, y: 0 }
+    }
+}
+
+>>> a derive is removed and another added, and an attribute is added to a variant
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum Color {
+    #[default]
+    Red,
+    Green,
+    Blue,
+}
+
+>>> a derive is added, which makes the line too long so rustfmt reflows it
+#[derive(
+    Clone,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+pub struct Settings {
+    pub name: String,
+    >>> an attribute is added to a field and another changed
+    #[serde(default)]
+    pub verbose: bool,
+    #[serde(rename = "log_level")]
+    pub level: u8,
+}
+
+>>> only formatting changed
+#[derive(Debug, Clone)]
+pub struct Request {
+    pub url: String,
+}
+
+>>> a string in an attribute is changed
+#[cfg(feature = "compat")]
+pub fn legacy_name() -> &'static str {
+    "legacy"
+}
+
+>>> an attribute is removed
+pub fn old_helper(values: &[u32]) -> u32 {
+    let mut total = 0;
+    for value in values {
+        if *value > 10 {
+            total += value;
+        }
+    }
+    total
+}

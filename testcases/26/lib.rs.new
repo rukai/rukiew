@@ -1,0 +1,39 @@
+>>> an inner attribute is added to the crate root
+#![allow(dead_code)]
+#![warn(missing_docs)]
+
+pub mod util;
+
+>>> the derives are reordered
+#[derive(Clone, Debug)]
+pub struct Point {
+    pub x: i32,
+    pub y: i32,
+}
+
+>>> the attributes are reordered
+#[repr(C)]
+#[derive(Debug)]
+pub struct Header {
+    pub magic: u32,
+    pub len: u32,
+}
+
+>>> two derive attributes are merged into one
+#[derive(Debug, Clone)]
+pub struct Token {
+    pub text: String,
+}
+
+#[cfg(test)]
+mod tests {
+    >>> an inner attribute is added to an inline module
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn origin() {
+        assert_eq!(Point { x: 0, y: 0 }.x, 0);
+    }
+}

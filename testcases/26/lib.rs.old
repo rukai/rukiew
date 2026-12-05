@@ -1,0 +1,32 @@
+#![allow(dead_code)]
+
+pub mod util;
+
+#[derive(Debug, Clone)]
+pub struct Point {
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Debug)]
+#[repr(C)]
+pub struct Header {
+    pub magic: u32,
+    pub len: u32,
+}
+
+#[derive(Debug)]
+#[derive(Clone)]
+pub struct Token {
+    pub text: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn origin() {
+        assert_eq!(Point { x: 0, y: 0 }.x, 0);
+    }
+}

@@ -1,0 +1,53 @@
+#[derive(Debug)]
+pub struct Point {
+    pub x: i32,
+    pub y: i32,
+}
+
+impl Point {
+    pub fn length(&self) -> f64 {
+        let x = f64::from(self.x);
+        let y = f64::from(self.y);
+        (x * x + y * y).sqrt()
+    }
+
+    pub fn origin() -> Self {
+        Point { x: 0, y: 0 }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Color {
+    Red,
+    Green,
+    Blue,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+pub struct Settings {
+    pub name: String,
+    pub verbose: bool,
+    #[serde(rename = "lvl")]
+    pub level: u8,
+}
+
+#[derive(Debug,Clone)]
+pub struct Request {
+    pub url: String,
+}
+
+#[cfg(feature = "legacy")]
+pub fn legacy_name() -> &'static str {
+    "legacy"
+}
+
+#[deprecated(note = "use new_helper")]
+pub fn old_helper(values: &[u32]) -> u32 {
+    let mut total = 0;
+    for value in values {
+        if *value > 10 {
+            total += value;
+        }
+    }
+    total
+}

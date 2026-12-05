@@ -99,6 +99,9 @@ Cargo.lock
 * Module level constants, use statements and type aliases are ordered, relative to the other items of the same kind in the same module.
 * Function implementations, struct contents and enum contents are ordered.
   This includes statements, match arms, struct fields and enum variants.
+* An item's attributes are ordered, as are the elements within an attribute, such as the traits in a `#[derive(..)]`.
+  Attribute order can matter, attribute macros and `cfg_attr` are expanded in order.
+  * Attributes are compared as written, so `#[derive(A)] #[derive(B)]` becoming `#[derive(A, B)]` is a change even though it means the same thing.
 * Moving an ordered element is shown as a removal at its old position and an addition at its new position.
 
 ### Unordered scopes
@@ -112,7 +115,9 @@ A module, an impl block and a trait definition are each an unordered scope, and 
 * Shown items are separated by a single blank line, as is the `…` at the end of the scope.
   Consecutive constants, use statements, type aliases or module declarations, such as `pub mod foo;`, are not separated when they are of the same kind, they keep the new layout.
   This applies to removed and added items too, so `-pub mod foo;` directly followed by `+pub mod bar;` has no blank line between them.
-* An item's attributes are shown with its opening line, such as `#[cfg(test)]` above `mod tests {`.
+* An item's attributes and its opening line are always shown together, such as `#[cfg(test)]` and `mod tests {`.
+  The same applies to the attributes of a field or variant.
+  * The rest of the item follows the usual [Elision](#elision) rules, so a change to only the attributes of a function shows its body in full if it is 6 lines or fewer, and otherwise replaces it with `…`.
 * If only the opening line of a scope changed, it is shown as a `~` line followed by a `…`.
 
 ### Impl blocks
@@ -202,6 +207,10 @@ It only needs to be the same in the old and new revisions.
   This line is not real code, it identifies the module.
   * The block is an [unordered scope](#unordered-scopes) containing the module's items.
   * The prefix of its `mod` line and closing `}` is `+` for an added module, `-` for a removed module, `~` for a [renamed module](#renamed-modules) and ` ` otherwise.
+* Inner attributes, such as `#![allow(dead_code)]`, are attributes of the module containing them.
+  They are shown as the first lines inside the module's block, followed by a blank line, and only when one of them changed.
+  * They are an ordered list and follow the same rules as constants.
+  * Unchanged inner attributes that are not shown are not marked by the `…` at the end of the block, it only marks items.
 * An inline module is an item of its parent module, so it is shown nested within its parent's block as a real `mod foo {`, with its attributes.
 * A module declaration, such as `pub mod foo;`, is an unordered item of its parent module and is diffed like any other item.
   This is how adding or removing a module, or changing its visibility or attributes, shows up in the parent.
