@@ -1,0 +1,55 @@
+===lib.rs
+>>> doc comments are part of the item they document
+>>> same start and the changed text is short, so this is a `~` line
+>>> the `.` is part of the word it touches, so `value.` is replaced as a whole word
+~/// Parses a port number from the config [-value.-]{+string.+}
+ /// Returns None if the value is not a valid port.
+>>> no common first or last word, so this falls back to a removal followed by an addition
+-/// This uses the legacy parser.
++/// Ports reserved by the operating system are rejected.
+ pub fn parse_port(value: &str) -> Option<u16> {
+~    // trim {+surrounding +}whitespace before parsing
+     let value = value.trim();
+     >>> the first pair has no common first or last word, so the whole gap falls back
+-    // ports below 1024 need root
+-    // so we reject them here
+-    // TODO: make this configurable
++    // privileged ports are rejected
++    // because the service never runs as root
+     let port: u16 = value.parse().ok()?;
+     if port < 1024 {
+         return None;
+     }
+     >>> trailing comments follow the same rules
+~    Some(port) // valid {+unprivileged +}port
+ }
+
+ pub fn default_port() -> u16 {
+     >>> the first words are the same, but the remaining text is 50 characters or more, so this falls back
+-    // fall back to the standard http port
++    // fall back to the alternative http port that is commonly used for local development servers
+     8080
+ }
+
+>>> the comment block directly above the function is part of its chunk
+>>> the block mixes `//` and `///` comments, it is still a single comment block
+ // limit chosen by benchmarking
+-// see the load test results
+-/// The maximum number of open connections.
++// raised after the load test regression
++// in the connection pool
+ pub fn max_connections() -> usize {
+-    256
++    512
+ }
+
+>>> the text is unchanged, only the marker is marked
+~[-//-]{+///+} Returns the delay before the next retry.
+ pub fn retry_delay(attempt: u32) -> u64 {
+~    100 * u64::from(attempt{+ + 1+})
+ }
+
+ pub fn banner() -> &'static str {
+     >>> the words are unchanged but whitespace inside a string literal is content, so the whitespace itself is marked
+~    "port[-  -]{+ +}checker"
+ }

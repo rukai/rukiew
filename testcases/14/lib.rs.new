@@ -1,0 +1,38 @@
+/// Parses a port number from the config string.
+/// Returns None if the value is not a valid port.
+/// Ports reserved by the operating system are rejected.
+pub fn parse_port(value: &str) -> Option<u16> {
+    // trim surrounding whitespace before parsing
+    let value = value.trim();
+    // privileged ports are rejected
+    // because the service never runs as root
+    let port: u16 = value.parse().ok()?;
+    if port < 1024 {
+        return None;
+    }
+    Some(port) // valid unprivileged port
+}
+
+pub fn default_port() -> u16 {
+    >>> same start, but the changed text is 50 characters or more
+    // fall back to the alternative http port that is commonly used for local development servers
+    8080
+}
+
+>>> the same comment change as the example in the readme
+// limit chosen by benchmarking
+// raised after the load test regression
+// in the connection pool
+pub fn max_connections() -> usize {
+    512
+}
+
+>>> only the comment marker changed, turning a comment into a doc comment
+/// Returns the delay before the next retry.
+pub fn retry_delay(attempt: u32) -> u64 {
+    100 * u64::from(attempt + 1)
+}
+
+pub fn banner() -> &'static str {
+    "port checker"
+}

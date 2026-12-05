@@ -1,0 +1,36 @@
+/// Parses a port number from the config value.
+/// Returns None if the value is not a valid port.
+/// This uses the legacy parser.
+pub fn parse_port(value: &str) -> Option<u16> {
+    // trim whitespace before parsing
+    let value = value.trim();
+    // ports below 1024 need root
+    // so we reject them here
+    // TODO: make this configurable
+    let port: u16 = value.parse().ok()?;
+    if port < 1024 {
+        return None;
+    }
+    Some(port) // valid port
+}
+
+pub fn default_port() -> u16 {
+    // fall back to the standard http port
+    8080
+}
+
+// limit chosen by benchmarking
+// see the load test results
+/// The maximum number of open connections.
+pub fn max_connections() -> usize {
+    256
+}
+
+// Returns the delay before the next retry.
+pub fn retry_delay(attempt: u32) -> u64 {
+    100 * u64::from(attempt)
+}
+
+pub fn banner() -> &'static str {
+    "port  checker"
+}

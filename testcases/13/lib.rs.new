@@ -34,7 +34,7 @@ impl Stack {
 
 >>> total was removed, it was first in the old file
 pub fn describe(stack: &Stack) -> String {
-    format!("stack of {} items", stack.len())
+    format!("stack of {} values on the stack", stack.len())
 }
 
 pub fn largest(stack: &Stack) -> Option<i32> {

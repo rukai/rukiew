@@ -32,8 +32,9 @@
      …
  }
 
-~pub fn describe(stack: &Stack) -> String {
-~    format!("{+stack of +}{} items", stack.len())
+ pub fn describe(stack: &Stack) -> String {
+     >>> consecutive changed words are merged into one removal followed by one addition
+~    format!("{+stack of +}{} [-items in total-]{+values on the stack+}", stack.len())
  }
 
 >>> smallest is placed after largest, which is unchanged and not shown

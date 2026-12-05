@@ -56,6 +56,30 @@ Cargo.lock
     A removed element that is placed inline never gets a trailing separator, we must never produce something like `fn foo(blah: i32,)`.
 * Removed rows always come before added rows.
 
+### Comments
+
+* A comment block is a run of consecutive comment lines, regardless of whether they are `//`, `///` or `//!` comments.
+  A comment block directly above an item, with no blank line between them, is part of that item's chunk.
+* Comment blocks are diffed line by line.
+  Unchanged lines are matched first, then the removed and added lines in each gap between them are paired up in order.
+* A pair is shown as a single `~` line when:
+  * its first or last word is the same, compared on the text after the comment marker, and
+  * the text left after removing the common leading and trailing words is under 50 characters, old and new combined.
+* If any pair in a gap does not qualify, the whole gap falls back to showing all its removed lines as `-` rows followed by all its added lines as `+` rows.
+* A change of comment marker, such as `//` becoming `///`, is marked like any other change.
+
+### String literals and comment text
+
+* The contents of string literals and comments are diffed as words, where a word is any run of non-whitespace characters.
+  Punctuation and format placeholders are part of the word they touch, so `{foo}` and `value.` are each a single word.
+* Changed words that are separated only by whitespace are merged into one span, along with the whitespace between them.
+  A replaced run is shown as a single removal followed by a single addition, with no space between them:
+  `"foo bar baz"` becoming `"foo some thing"` is shown as `"foo [-bar baz-]{+some thing+}"`.
+* When words are only added or only removed, the whitespace separating them from their unchanged neighbour is part of the span.
+  It is the trailing whitespace, such as `trim {+surrounding +}whitespace`, unless the span is at the end of the text, in which case it is the leading whitespace, such as `paid {}{+ for {}+}`.
+* Whitespace inside a string literal is content, not formatting.
+  If the words are unchanged but the whitespace between them changed, the whitespace itself is marked, such as `"foo[-  -]{+ +}bar"`.
+
 ### Ordering
 
 * Function, struct and enum definitions are unordered, this includes methods within an impl block.

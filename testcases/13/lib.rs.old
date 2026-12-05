@@ -3,7 +3,7 @@ pub fn total(stack: &Stack) -> i32 {
 }
 
 pub fn describe(stack: &Stack) -> String {
-    format!("{} items", stack.len())
+    format!("{} items in total", stack.len())
 }
 
 pub fn largest(stack: &Stack) -> Option<i32> {
