@@ -19,6 +19,7 @@ pub fn checkout(prices: &[u64], coupon: Option<u64>, express: bool) -> u64 {
     let shipping = if total < 1000 {
         500
     } else if total < 5000 {
+        debug_assert!(total >= 1000);
         250
     } else {
         0

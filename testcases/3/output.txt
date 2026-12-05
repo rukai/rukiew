@@ -18,10 +18,11 @@
              KeyboardKey::B => println!("b"),
 ~            KeyboardKey::C => println!("[-see-]{+c+}"),
              >>> 7 lines between two changed lines is more than 6, so they are elided, except the 3 lines closest to each changed line
+             >>> that leaves only 1 line to elide, a run of 1 is shown instead
              KeyboardKey::D => println!("d"),
              KeyboardKey::E => println!("e"),
              KeyboardKey::F => println!("f"),
-             …
+             KeyboardKey::G => println!("g"),
              KeyboardKey::H => println!("h"),
              KeyboardKey::I => println!("i"),
              KeyboardKey::J => println!("j"),

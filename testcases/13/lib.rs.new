@@ -1,0 +1,49 @@
+pub struct Stack {
+    items: Vec<i32>,
+}
+
+impl Stack {
+    >>> pop and peek are changed, they are shown in the order they appear in the new file
+    pub fn pop(&mut self) -> i32 {
+        self.items.pop().unwrap_or_default()
+    }
+
+    pub fn push(&mut self, item: i32) {
+        self.items.push(item);
+    }
+
+    pub fn peek(&self) -> Option<i32> {
+        self.items.last().copied()
+    }
+
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    >>> clear was after is_empty in the old file, so it is placed after is_empty
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    >>> top is added directly after is_empty, the same position as the removed clear
+    pub fn top(&self, n: usize) -> &[i32] {
+        let start = self.items.len().saturating_sub(n);
+        &self.items[start..]
+    }
+}
+
+>>> total was removed, it was first in the old file
+pub fn describe(stack: &Stack) -> String {
+    format!("stack of {} items", stack.len())
+}
+
+pub fn largest(stack: &Stack) -> Option<i32> {
+    stack.items.iter().copied().max()
+}
+
+>>> smallest was removed, it was after largest in the old file
+>>> average is added directly after largest, the same position as the removed smallest
+pub fn average(stack: &Stack) -> Option<i32> {
+    let len = i32::try_from(stack.len()).ok()?;
+    stack.items.iter().sum::<i32>().checked_div(len)
+}

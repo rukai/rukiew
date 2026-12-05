@@ -11,12 +11,13 @@
      …
      >>> the closest statement contains blocks and is over 3 lines, so the contents of each `{ .. }` are elided
      >>> the parts outside the braces are kept, even though this goes over 3 lines
+     >>> blocks containing only 1 line are shown, a run of 1 is not elided
      let shipping = if total < 1000 {
-         …
+         500
      } else if total < 5000 {
          …
      } else {
-         …
+         0
      };
 ~    let charged = total + shipping{+ + 99+};
      >>> the closest statement has no block, it is over 3 lines but is shown in full because a partial statement is meaningless

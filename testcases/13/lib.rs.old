@@ -1,0 +1,45 @@
+pub fn total(stack: &Stack) -> i32 {
+    stack.items.iter().sum()
+}
+
+pub fn describe(stack: &Stack) -> String {
+    format!("{} items", stack.len())
+}
+
+pub fn largest(stack: &Stack) -> Option<i32> {
+    stack.items.iter().copied().max()
+}
+
+pub fn smallest(stack: &Stack) -> Option<i32> {
+    stack.items.iter().copied().min()
+}
+
+pub struct Stack {
+    items: Vec<i32>,
+}
+
+impl Stack {
+    pub fn push(&mut self, item: i32) {
+        self.items.push(item);
+    }
+
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.items.clear();
+    }
+
+    pub fn pop(&mut self) -> Option<i32> {
+        self.items.pop()
+    }
+
+    pub fn peek(&self) -> Option<&i32> {
+        self.items.last()
+    }
+}

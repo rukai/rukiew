@@ -62,6 +62,10 @@ Cargo.lock
   Moving them is not a change, so an item that was only moved does not show up in the diff.
   * Within an impl block, changed methods are shown first and unchanged methods are never shown.
     A single `…` at the end of the impl block indicates that unchanged methods exist.
+  * Within a chunk containing unordered items, the added, removed and changed items are listed in the order they appear in the new file.
+    * A removed item is not in the new file, so it is placed directly after the nearest item before it in the old file that still exists in the new file, even if that item is unchanged and not shown.
+      If there is no such item, it is placed first.
+    * When a removed item and an added item land in the same position, the removed item comes first.
 * Constants, use statements and type aliases are ordered, relative to the other items of the same kind in the same module.
 * Function implementations, struct contents and enum contents are ordered.
   This includes statements, match arms, struct fields and enum variants.
@@ -91,7 +95,8 @@ Cargo.lock
   * The first 6 fields/variants are always shown.
   * Every `~`, `+` or `-` field/variant is shown, along with the 3 fields/variants on each side of it.
   * Every other field/variant is elided, each consecutive run of them is replaced with a single `…` line.
-    A run must be at least 2 fields/variants long to be elided, a run of 1 is shown instead.
+* A `…` must replace at least 2 lines or fields/variants, a run of 1 is shown instead.
+  This applies to every elision, including the contents of a block in a context statement.
 * A `…` line has the ` ` prefix and is indented to match the first line it replaces.
 * Module level `use` statements are never shown, except glob imports and `pub use` re-exports.
   Because use statements are ordered, a hidden use statement next to a shown one is marked with `…`.
