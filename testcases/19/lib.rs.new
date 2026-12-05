@@ -1,0 +1,14 @@
+pub fn double(x: u32) -> u32 {
+    x * 2
+}
+
+>>> the inline module legacy is removed and the inline module tests is added
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn doubles() {
+        assert_eq!(double(2), 4);
+    }
+}

@@ -132,23 +132,46 @@ Cargo.lock
 ## Modules
 
 Rust code is organized by module rather than by file.
-The module tree is built syntactically, no LSP or type information is needed.
+The unit of review is a whole git repository, which may contain any number of crates and workspaces.
+The module tree is built syntactically and is build system agnostic, it works the same for Cargo, Bazel, Buck2, Meson or plain `rustc`.
+No LSP, type information or build system invocation is needed, and both revisions are read directly from git.
 
-* Crate roots come from `Cargo.toml`, such as `src/lib.rs`, `src/main.rs` and `src/bin/*.rs`.
+* Every `.rs` file in the repository is parsed.
 * `mod foo;` is followed to `foo.rs` or `foo/mod.rs`, or to the file named by a `#[path = "..."]` attribute.
+  These are rustc rules, not build system rules.
 * An inline `mod foo { .. }` is its own module.
-* Every item is identified by its full module path, starting with the crate name, such as `my_crate::net::connect`.
-* A Rust file that is not reachable from any crate root, or whose module cannot be determined syntactically, falls back to being identified by its file path.
+* A file that no `mod` declaration points to is a crate root.
+  This finds `lib.rs`, `main.rs`, `src/bin/*.rs`, `tests/*.rs`, `examples/*.rs` and `build.rs` without knowing any build system's rules.
+  * Files pulled in with `include!()`, dead files that nothing references, and files referenced by a `mod` whose path cannot be determined syntactically (such as `#[cfg_attr(.., path = "..")]`) also become crate roots.
+    They are still diffed correctly, just under an unusual crate name.
+* Every item is identified by its full module path, starting with its crate name, such as `my_crate::net::connect`.
+
+### Crate names
+
+The crate name is only used to display and identify modules, so it does not need to match the name the build system uses.
+It only needs to be the same in the old and new revisions.
+
+* A crate root that is the library root of a Cargo package (`src/lib.rs`, or the `[lib] path`) is named after the library: the `[lib] name`, otherwise the package name, with `-` replaced by `_`.
+* Any other crate root is named after its file stem, such as `tests/api.rs` becoming `api`.
+  * If the stem is `main`, `lib` or `mod`, it is instead named after the directory containing it, skipping a directory named `src`.
+    That directory is named after its Cargo package if it has a `Cargo.toml`, otherwise its directory name is used, and the repository root uses the repository's directory name.
+    So `tools/gen/main.rs` is named `gen`, and `my-app/src/main.rs` is named after the package in `my-app/Cargo.toml`.
+  * `-` is replaced by `_`.
+* When crate roots share a name, every one of them except a library root has its root file path appended, such as `my_app[my-app/src/main.rs]::config`.
+* Crate names are refined later if needed, for example by reading crate names from Bazel `BUILD` files or a `rust-project.json`.
 
 ### Module display
 
 * Each module is shown under its own header, with the modules sorted alphabetically by full module path.
-  Non-Rust files and unreachable Rust files come after the modules, sorted alphabetically by file path.
+  Non-Rust files and Rust files that fail to parse come after the modules, sorted alphabetically by file path.
 * Moving a module to a different file without changing its module path is not a change, such as `foo.rs` becoming `foo/mod.rs`.
 * The items of an inline module are shown under that module's header, not within the parent module.
   They are shown without the indentation of the `mod` block.
 * A module declaration, such as `pub mod foo;`, is an unordered item of its parent module and is diffed like any other item.
   This is how adding or removing a module, or changing its visibility or attributes, shows up in the parent.
+  * The declaration of an inline module is shown as its attributes and its `mod foo` line with the `{` dropped.
+    Its contents are shown under the inline module's own header instead.
+  * Switching a module between inline and its own file does not change its declaration, `mod foo { .. }` and `mod foo;` are considered the same.
 * A module that was removed has no new file, so its header shows only its module path.
 
 ### Renamed modules
@@ -252,7 +275,7 @@ Test cases live in the `testcases` folder.
 Each test case consists of `*.old` and `*.new` files, when fed into the test, the `.old`/`.new` postfix is stripped out.
 Files can be in subdirectories, such as `config/mod.rs.new`.
 A file with only a `.new` version was added and a file with only an `.old` version was removed.
-A test case without a `Cargo.toml` is treated as a library crate named `example` with `lib.rs` as its root.
+The test case directory is treated as the root of a repository whose directory is named `example`, so a root `lib.rs` with no `Cargo.toml` is the crate `example`.
 The `output.txt` contains the exact output of the CLI with the old and new files fed into the engine as if they were a branch.
 The inputs and outputs can contain test comments which look like `>>> some extra context`.
 The actual engine never outputs `>>>` style comments, its used purely in the test cases to give extra context.
@@ -267,7 +290,7 @@ Each line of output starts with a single character prefix:
 A blank line has no prefix.
 Each module appears under a single `===module::path (new/file/path.rs)` header, and chunks within a module are separated by a blank line.
 Modules are separated by a blank line.
-Non-Rust files, and Rust files that are not part of the module tree, appear under a `===file/path` header instead.
+Non-Rust files, and Rust files that fail to parse, appear under a `===file/path` header instead.
 A `>moved from <module path>` line marks an item that was moved from another module, see [Moved items](#moved-items).
 
 Within a `~` line, the exact removed and added spans are marked in the style of `git diff --word-diff`: `[-removed-]` and `{+added+}`.

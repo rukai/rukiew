@@ -1,0 +1,2 @@
+>>> modules only switched between inline and their own file, their paths, declarations and contents are unchanged
+>>> so there is no diff and no module is listed at all

@@ -1,0 +1,6 @@
+>>> a crate built by something other than cargo, such as bazel, there is no Cargo.toml
+mod templates;
+
+fn main() {
+    println!("{}", templates::HEADER);
+}

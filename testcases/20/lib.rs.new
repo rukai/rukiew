@@ -1,0 +1,13 @@
+>>> helpers moved from its own file to an inline module
+pub mod helpers {
+    pub fn triple(x: u32) -> u32 {
+        x * 3
+    }
+}
+
+>>> util moved from an inline module to its own file
+pub mod util;
+
+>>> tests moved from an inline module to its own file, keeping its attribute
+#[cfg(test)]
+mod tests;

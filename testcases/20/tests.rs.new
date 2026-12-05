@@ -1,0 +1,6 @@
+use super::*;
+
+#[test]
+fn doubles() {
+    assert_eq!(util::double(2), 4);
+}

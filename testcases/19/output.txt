@@ -1,0 +1,24 @@
+===example (lib.rs)
+>>> the declaration of an inline module is shown in its parent with the `{` dropped, its contents are shown under its own header
+>>> legacy was after double in the old file, the same position as the added tests, so the removal comes first
+-pub mod legacy
+
+>>> the attributes are part of the declaration, so `#[cfg(test)]` is shown here
++#[cfg(test)]
++mod tests
+
+>>> a removed module has no new file, so no file path is shown
+===example::legacy
+-pub fn triple(x: u32) -> u32 {
+-    x * 3
+-}
+
+>>> the contents of the inline module are shown under its own header, without the indentation of the `mod` block
+===example::tests (lib.rs)
+>>> glob imports are shown, unlike other module level use statements
++use super::*;
+
++#[test]
++fn doubles() {
++    assert_eq!(double(2), 4);
++}
