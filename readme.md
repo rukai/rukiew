@@ -119,3 +119,8 @@ Each test case consists of `*.old` and `*.new` files, when fed into the test, th
 The `output.txt` contains the exact output of the CLI with the old and new files fed into the engine as if they were a branch.
 The inputs and outputs can contain test comments which look like `>>> some extra context`.
 The actual engine never outputs `>>>` style comments, its used purely in the test cases to give extra context.
+
+Within a line that mixes changed and unchanged code, the exact removed and added spans are marked in the style of `git diff --word-diff`:
+`[-removed-]` and `{+added+}`. In side-by-side diffs removals are marked on the left and additions on the right.
+Lines that are entirely added or removed are not marked, the `+`/`-` prefix is enough.
+In the GUI these spans are shown with a red/green background instead.

@@ -8,7 +8,6 @@
          .sum();
      >>> `names` was only reflowed, so it is hidden
      …
-     >>> the line is marked as an addition but only `&& !names.is_empty()` has a green background
-+    let in_range = total > min && total < max && !names.is_empty();
++    let in_range = total > min && total < max{+ && !names.is_empty()+};
      …
  }

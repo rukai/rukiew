@@ -13,8 +13,7 @@
          >>> match branches maintain their order, even when not strictly neccessary
          match self {
              …
-             >>> the background of `c` is red and the background of `d` is green
--            KeyboardKey::D => println!("c"), |+ KeyboardKey::D => println!("d"),
+-            KeyboardKey::D => println!("[-c-]"), |+ KeyboardKey::D => println!("{+d+}"),
              …
          }
      }
@@ -26,14 +25,13 @@
              …
                  if bar == 40 {
                      for i in 0..10 {
-                         >>> the background of `foo` is red and the background of `bar` is green
--                        println!("something strange {foo}"); |+ println!("something strange {bar}");
+-                        println!("something strange [-{foo}-]"); |+ println!("something strange {+{bar}+}");
                      }
                  }
              }
              …
              >>> Since this is the last line, there is no trailing ellipsis
--            _ => panic!()                                    |+ _ => panic!("uh oh")
+-            _ => panic!()                                        |+ _ => panic!({+"uh oh"+})
          }
      }
  }

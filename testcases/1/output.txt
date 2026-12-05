@@ -7,8 +7,8 @@
 
  impl Person {
     >>> inline diff is the default, but whenever a scope contains both removals and additions it is displayed side-by-side
--   fn greet(&self) -> String {                   |+ fn greet(&self, other: &str) -> String {
--      format!("{} says hi", self.name)           |+    format!("{} says hi to {other}", self.name)
+-   fn greet(&self) -> String {                   |+ fn greet(&self{+, other: &str+}) -> String {
+-      format!("{} says hi", self.name)           |+    format!("{} says hi{+ to {other}+}", self.name)
 -   }                                             |+ }
 
      >>> diffed functions come first even if there are other methods before it in the file.
