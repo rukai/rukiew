@@ -1,0 +1,4 @@
+/// `fields` is the group of the item's struct fields or enum variants, if any.
+pub fn build(src: &Source, elem: &Elem, fields: Option<&Group>) -> Option<EStmt> {
+    build_elem(src, elem, fields, false)
+}

@@ -1,0 +1,11 @@
+pub fn build(src: &Source, elem: &Elem, fields: Option<&Group>) -> Option<EStmt> {
+    let first = first_tok_elem(elem)?;
+    let last = last_tok_elem(elem)?;
+    let mut blocks = Vec::new();
+    collect_blocks(src, &elem.atoms, fields, &mut blocks);
+    Some(EStmt {
+        first: src.tokens[first].line,
+        last: src.tokens[last].end_line,
+        blocks,
+    })
+}

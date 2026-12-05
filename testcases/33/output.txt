@@ -1,0 +1,18 @@
+===lib.rs
+ mod example {
++    /// `fields` is the group of the item's struct fields or enum variants, if any.
+     pub fn build(src: &Source, elem: &Elem, fields: Option<&Group>) -> Option<EStmt> {
+         >>> `collect_blocks(..);` and `build_elem(..)` share most of their punctuation and some arguments, but few of their words
+         >>> statements are only paired when both their tokens and their words are similar, so these are not paired
+-        let first = first_tok_elem(elem)?;
+-        let last = last_tok_elem(elem)?;
+-        let mut blocks = Vec::new();
+-        collect_blocks(src, &elem.atoms, fields, &mut blocks);
+-        Some(EStmt {
+-            first: src.tokens[first].line,
+-            last: src.tokens[last].end_line,
+-            blocks,
+-        })
++        build_elem(src, elem, fields, false)
+     }
+ }

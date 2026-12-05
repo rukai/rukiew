@@ -364,8 +364,33 @@ impl<'a> Differ<'a> {
         {
             return 1.0;
         }
+        // both all tokens and only the words must be similar: punctuation, such as the
+        // `( , , )` of every call, says little about similarity on its own
         let ot = code_tokens(self.o, o);
         let nt = code_tokens(self.n, n);
+        let words = |src: &Source, toks: &[usize]| -> Vec<usize> {
+            toks.iter()
+                .copied()
+                .filter(|t| {
+                    !matches!(
+                        src.tokens[*t].kind,
+                        TokKind::Punct | TokKind::Open(_) | TokKind::Close(_)
+                    )
+                })
+                .collect()
+        };
+        let ow = words(self.o, &ot);
+        let nw = words(self.n, &nt);
+        let all = self.dice(&ot, &nt);
+        if ow.is_empty() && nw.is_empty() {
+            all
+        } else {
+            all.min(self.dice(&ow, &nw))
+        }
+    }
+
+    /// The Dice similarity of two token sequences.
+    fn dice(&self, ot: &[usize], nt: &[usize]) -> f64 {
         if ot.is_empty() || nt.is_empty() {
             return 0.0;
         }

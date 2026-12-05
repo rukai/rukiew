@@ -139,7 +139,44 @@ impl Renderer<'_> {
                         .any(|t| self.o.tokens[*t].line != self.o.tokens[*t].end_line)
             };
         }
-        runs
+        // a run covering whole old lines along with part of a line is split: the whole lines
+        // get their own rows, a partial first or last line is shown inline
+        let mut split = Vec::with_capacity(runs.len());
+        for run in runs {
+            let starts: Vec<usize> = (0..run.toks.len())
+                .filter(|&i| self.o.starts_line(run.toks[i]))
+                .collect();
+            let last = *run.toks.last().unwrap();
+            let tail_partial = last + 1 < self.o_range.end
+                && self.o.tokens[last + 1].line == self.o.tokens[last].end_line;
+            let (Some(&head_end), Some(&last_start)) = (starts.first(), starts.last()) else {
+                split.push(run);
+                continue;
+            };
+            let tail_start = if tail_partial {
+                last_start
+            } else {
+                run.toks.len()
+            };
+            if head_end >= tail_start || (head_end == 0 && tail_start == run.toks.len()) {
+                split.push(run);
+                continue;
+            }
+            for (range, own_row) in [
+                (0..head_end, false),
+                (head_end..tail_start, true),
+                (tail_start..run.toks.len(), false),
+            ] {
+                if !range.is_empty() {
+                    split.push(Run {
+                        toks: run.toks[range].to_vec(),
+                        k: run.k,
+                        own_row,
+                    });
+                }
+            }
+        }
+        split
     }
 
     fn target_indent(&self, k: usize) -> usize {
@@ -199,11 +236,13 @@ impl Renderer<'_> {
             !self.o.is(t1, ",") && run.k > self.n_range.start && self.n.is(run.k - 1, ",");
         let start_line = self.o.tokens[t0].line;
         let end_line = self.o.tokens[t1].end_line;
-        let base = self.o.tokens[t0].col;
+        let first_col = self.o.tokens[t0].col;
+        // indentation is kept relative to the first line
+        let base = self.o.line_indent(start_line);
         for line in start_line..=end_line {
             let text = self.o.line_text(line);
             let line_start = self.o.line_start(line);
-            let from = if line == start_line { base } else { 0 };
+            let from = if line == start_line { first_col } else { 0 };
             let to = if line == end_line {
                 (self.o.tokens[t1].end - line_start).min(text.len())
             } else {
@@ -262,12 +301,25 @@ impl Renderer<'_> {
             }
         }
 
+        // inline removed code that followed code on its old line stays at the end of the line
+        // before, rather than moving to the start of the next line
+        let trails = |r: usize| {
+            let run = &runs[r];
+            run.k > n_start
+                && (run.k >= n_end || self.n.starts_line(run.k))
+                && !self.o.starts_line(run.toks[0])
+        };
         let mut lines: BTreeMap<usize, Vec<Piece>> = BTreeMap::new();
+        let mut trailing: Vec<(usize, usize)> = Vec::new();
         for t in self.n_range.clone() {
             let tok = &self.n.tokens[t];
             if let Some(rs) = inline_at.get(&t) {
                 for &r in rs {
-                    lines.entry(tok.line).or_default().push(Piece::Removed(r));
+                    if trails(r) {
+                        trailing.push((self.n.tokens[t - 1].end_line, r));
+                    } else {
+                        lines.entry(tok.line).or_default().push(Piece::Removed(r));
+                    }
                 }
             }
             if tok.line == tok.end_line {
@@ -277,6 +329,15 @@ impl Renderer<'_> {
                     lines.entry(line).or_default().push(Piece::TokPart(t, i));
                 }
             }
+        }
+
+        if let Some(rs) = inline_at.get(&n_end) {
+            for &r in rs {
+                trailing.push((self.n.tokens[n_end - 1].end_line, r));
+            }
+        }
+        for (line, r) in trailing {
+            lines.entry(line).or_default().push(Piece::Removed(r));
         }
 
         // own rows anchored to the first token of a line come before that line

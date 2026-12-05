@@ -1,0 +1,10 @@
+===lib.rs
+ mod example {
+     fn f() {
+         >>> the removed statements are next to the replaced `foo`, but they take whole lines so they get their own rows
+-        let a = 1;
+-        let b = 2;
+         >>> only the part of the removed code on the line of the replacement is shown inline
+~        [-foo-]{+bar+}(x, y, z);
+     }
+ }

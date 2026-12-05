@@ -1,0 +1,14 @@
+===lib.rs
+ mod example {
+     fn f() -> Option<EStmt> {
+-        let first = first_tok_elem(elem)?;
+-        let mut blocks = Vec::new();
+         >>> the removed `;` follows unchanged code on its line, so it is shown inline at the end of the line
+~        collect_blocks(src, elem, fields, [-blocks-]{+false+})[-;-]
+         >>> the rest of the removed code takes whole lines, so it gets its own rows, keeping its indentation
+-        Some(EStmt {
+-            first: src.tokens[first].line,
+-            blocks,
+-        })
+     }
+ }

@@ -1,0 +1,3 @@
+fn f() -> Option<EStmt> {
+    collect_blocks(src, elem, fields, false)
+}

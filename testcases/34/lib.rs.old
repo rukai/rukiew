@@ -1,0 +1,9 @@
+fn f() -> Option<EStmt> {
+    let first = first_tok_elem(elem)?;
+    let mut blocks = Vec::new();
+    collect_blocks(src, elem, fields, blocks);
+    Some(EStmt {
+        first: src.tokens[first].line,
+        blocks,
+    })
+}
