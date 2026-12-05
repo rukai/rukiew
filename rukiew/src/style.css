@@ -332,3 +332,20 @@ pre.command {
   border: 1px solid var(--border);
   border-radius: 6px;
 }
+
+button.danger {
+  margin-top: 12px;
+  padding: 5px 12px;
+  border: 1px solid #cf222e;
+  border-radius: 6px;
+  background: #fff;
+  color: #cf222e;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button.danger:hover {
+  background: #cf222e;
+  color: #fff;
+}

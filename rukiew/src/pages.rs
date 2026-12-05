@@ -6,6 +6,8 @@
 //! * `/repo/<owner>/<name>/branch/<branch>`: the review of a local branch against main/master.
 //!
 //! A page about a repo that is not registered asks the user to run `rukiew --register` in its clone.
+//! A page about a repo whose registered clone is gone offers to unregister it, by a POST to
+//! `/repo/<owner>/<name>/unregister`.
 //! Every page is recomputed on load, so refreshing picks up new changes.
 
 use std::fmt::Write;
@@ -20,7 +22,7 @@ const STYLE: &str = include_str!("style.css");
 const SCRIPT: &str = include_str!("app.js");
 
 /// A GitHub repo, as `owner/name`.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 struct RepoId {
     owner: String,
     name: String,
@@ -76,28 +78,122 @@ fn route(url: &str) -> Option<View> {
     }
 }
 
-/// A page's response: its status code and html.
-pub fn respond(url: &str) -> (u16, String) {
-    let Some(view) = route(url) else {
+/// The response to a request.
+pub struct Reply {
+    pub status: u16,
+    pub html: String,
+    /// Where to redirect to.
+    pub location: Option<String>,
+}
+
+impl Reply {
+    fn page(status: u16, html: String) -> Reply {
+        Reply {
+            status,
+            html,
+            location: None,
+        }
+    }
+
+    fn not_found() -> Reply {
         let page = Page::new("not found", None);
-        return (
+        Reply::page(
             404,
             page.with_main(r#"<p class="empty">Page not found.</p>"#),
-        );
+        )
+    }
+
+    /// Redirect after a POST, so refreshing does not repeat it.
+    fn see_other(location: &str) -> Reply {
+        Reply {
+            status: 303,
+            html: String::new(),
+            location: Some(location.to_owned()),
+        }
+    }
+}
+
+/// The registered clone of a repo can no longer be used, such as when it was deleted.
+/// Shown with a button to unregister the repo.
+#[derive(Debug)]
+struct BrokenClone {
+    repo: RepoId,
+    message: String,
+}
+
+impl std::fmt::Display for BrokenClone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for BrokenClone {}
+
+/// The response to a POST request, the only one being `/repo/<owner>/<name>/unregister`.
+pub fn respond_post(url: &str) -> Reply {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+    let ["repo", owner, name, "unregister"] = parts[..] else {
+        return Reply::not_found();
+    };
+    let Some(repo) = RepoId::parse(owner, name) else {
+        return Reply::not_found();
+    };
+    let result = state::load().and_then(|mut state| {
+        let broken = broken_registrations(&state, &repo);
+        if !broken.is_empty() {
+            for key in broken {
+                state.repos.remove(&key);
+            }
+            state::save(&state)?;
+        }
+        Ok(())
+    });
+    match result {
+        Ok(()) => Reply::see_other("/"),
+        Err(e) => {
+            let page = Page::new("rukiew failed", Some(&repo));
+            let main = format!(
+                r#"<div class="failure">rukiew failed: {}</div>"#,
+                escape(&format!("{e:#}"))
+            );
+            Reply::page(500, page.with_main(&main))
+        }
+    }
+}
+
+/// The response to a GET request.
+pub fn respond(url: &str) -> Reply {
+    let Some(view) = route(url) else {
+        return Reply::not_found();
     };
     let repo = match &view {
         View::Home => None,
         View::Repo(r) | View::PullRequest(r, _) | View::Branch(r, _) => Some(r.clone()),
     };
     match render(&view) {
-        Ok(page) => (200, page.html()),
+        Ok(page) => Reply::page(200, page.html()),
         Err(e) => {
             let page = Page::new("rukiew failed", repo.as_ref());
-            let main = format!(
+            let mut main = format!(
                 r#"<div class="failure">rukiew failed: {}</div>"#,
                 escape(&format!("{e:#}"))
             );
-            (500, page.with_main(&main))
+            if let Some(broken) = e.downcast_ref::<BrokenClone>() {
+                let repos = state::load()
+                    .map(|state| broken_registrations(&state, &broken.repo))
+                    .unwrap_or_default();
+                if !repos.is_empty() {
+                    write!(
+                        main,
+                        r#"<form method="post" action="{}/unregister"><button class="danger">Unregister {}</button></form>"#,
+                        broken.repo.href(),
+                        escape(&repos.join(", ")),
+                    )
+                    .unwrap();
+                }
+            }
+            Reply::page(500, page.with_main(&main))
         }
     }
 }
@@ -260,15 +356,44 @@ fn clone_of(state: &state::State, repo: &RepoId) -> Result<Option<PathBuf>> {
     let Some((_, registered)) = state.repo(&repo.full()) else {
         return Ok(None);
     };
+    let broken = |message: String| BrokenClone {
+        repo: repo.clone(),
+        message,
+    };
     if !registered.path.is_dir() {
-        bail!(
+        return Err(broken(format!(
             "the registered clone of {} at {} no longer exists, run `rukiew --register` in its new location",
             repo.full(),
             registered.path.display()
-        );
+        ))
+        .into());
     }
-    github::remote_for(&registered.path, &repo.full())?;
+    if let Err(e) = github::remote_for(&registered.path, &repo.full()) {
+        return Err(broken(format!(
+            "{e:#}, run `rukiew --register` in the clone of {} to register it again",
+            repo.full()
+        ))
+        .into());
+    }
     Ok(Some(registered.path.clone()))
+}
+
+/// The registrations to remove when unregistering `repo`: those of its clone that are broken.
+/// A clone often has a repo and the user's fork of it registered, and when the clone is deleted
+/// both are broken, while a removed remote only breaks its own repo.
+fn broken_registrations(state: &state::State, repo: &RepoId) -> Vec<String> {
+    let Some((_, registered)) = state.repo(&repo.full()) else {
+        return Vec::new();
+    };
+    let path = &registered.path;
+    state
+        .repos
+        .iter()
+        .filter(|(key, r)| {
+            &r.path == path && (!path.is_dir() || github::remote_for(path, key).is_err())
+        })
+        .map(|(key, _)| key.clone())
+        .collect()
 }
 
 fn register_page(repo: &RepoId) -> Page {
@@ -314,14 +439,9 @@ fn home(state: &state::State) -> Page {
         else {
             continue;
         };
-        let also = if clone.others.is_empty() {
-            String::new()
-        } else {
-            format!(" · also {}", escape(&clone.others.join(", ")))
-        };
         write!(
             main,
-            r#"<a class="pr" href="{}"><div>{}</div><div class="note">{}{also}</div></a>"#,
+            r#"<a class="pr" href="{}"><div>{}</div><div class="note">{}</div></a>"#,
             repo.href(),
             escape(clone.primary),
             escape(&clone.path.display().to_string()),

@@ -2,7 +2,6 @@
 
 A local application for reviewing PRs in a high level structural format.
 Rukiew still presents code to you but does away with line numbers to provide a diff that focuses on the semantic change without plain text formatting getting in the way.
-Well, thats the plan anyway, currently it only has a basic CLI
 
 ## Installation
 
@@ -366,8 +365,10 @@ Reviewing needs a local clone, so rukiew must be told where each repo's clone is
 * `rukiew --register` registers the git repository it is run in as the local clone of every GitHub repo its remotes point at, so a fork with an `upstream` remote registers both.
   It fails if the directory is not in a git repository or has no remote pointing at GitHub.
   Whether each repo is a fork is looked up on GitHub when it is registered.
+  Registering again replaces earlier registrations of the same repos, and unregisters repos registered to the same clone whose remote has since been removed.
 * A page about a repo that is not registered asks the user to run `rukiew --register` in its clone.
   The registered clone is checked to still exist and still have a remote pointing at the repo on every page load.
+  If it does not, the error is shown with a button to unregister the repo, along with any other repos of the same clone that are also broken, such as a fork whose clone was deleted.
 * Registrations are kept in rukiew's state file, a JSON file shared by all of rukiew's persistent state, in the platform's state directory, such as `~/.local/state/rukiew/state.json` on Linux.
 
 ## Prior art

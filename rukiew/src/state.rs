@@ -35,13 +35,11 @@ pub struct RepoState {
     pub other: serde_json::Map<String, serde_json::Value>,
 }
 
-/// The registered repos of one local clone, see [`State::clones`].
+/// A local clone that repos are registered to, see [`State::clones`].
 pub struct Clone<'a> {
     pub path: &'a std::path::Path,
     /// The `owner/name` the clone is shown as.
     pub primary: &'a str,
-    /// The other repos registered to the same clone, such as forks.
-    pub others: Vec<&'a str>,
 }
 
 impl State {
@@ -80,7 +78,6 @@ impl State {
                 Clone {
                     path,
                     primary: repos[0].0,
-                    others: repos[1..].iter().map(|(key, _)| *key).collect(),
                 }
             })
             .collect();
@@ -135,12 +132,8 @@ mod tests {
         }
     }
 
-    fn primaries(state: &State) -> Vec<(&str, Vec<&str>)> {
-        state
-            .clones()
-            .into_iter()
-            .map(|c| (c.primary, c.others))
-            .collect()
+    fn primaries(state: &State) -> Vec<&str> {
+        state.clones().into_iter().map(|c| c.primary).collect()
     }
 
     #[test]
@@ -167,15 +160,7 @@ mod tests {
         state
             .repos
             .insert("me/solo".into(), repo("/d", "origin", Some(true)));
-        assert_eq!(
-            primaries(&state),
-            [
-                ("me/solo", vec![]),
-                ("org/tool", vec!["me/tool"]),
-                ("q/app", vec!["p/app"]),
-                ("y/lib", vec!["x/lib"]),
-            ]
-        );
+        assert_eq!(primaries(&state), ["me/solo", "org/tool", "q/app", "y/lib"]);
     }
 
     #[test]

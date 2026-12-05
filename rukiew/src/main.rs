@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
-use tiny_http::{Header, Response, Server};
+use tiny_http::{Header, Method, Response, Server};
 
 /// Review GitHub pull requests and local branches in the browser.
 #[derive(Parser)]
@@ -55,16 +55,51 @@ fn main() -> Result<()> {
     highlight::init();
 
     for request in server.incoming_requests() {
-        let (status, html) = pages::respond(request.url());
-        let header = Header::from_bytes("Content-Type", "text/html; charset=utf-8").unwrap();
-        let response = Response::from_string(html)
-            .with_status_code(status)
-            .with_header(header);
+        let reply = match request.method() {
+            Method::Get | Method::Head => pages::respond(request.url()),
+            Method::Post if same_origin(&request) => pages::respond_post(request.url()),
+            Method::Post => pages::Reply {
+                status: 403,
+                html: "requests from other websites are refused".to_owned(),
+                location: None,
+            },
+            _ => pages::Reply {
+                status: 405,
+                html: "method not allowed".to_owned(),
+                location: None,
+            },
+        };
+        let mut response = Response::from_string(reply.html)
+            .with_status_code(reply.status)
+            .with_header(header("Content-Type", "text/html; charset=utf-8"));
+        if let Some(location) = &reply.location {
+            response.add_header(header("Location", location));
+        }
         if let Err(e) = request.respond(response) {
             eprintln!("failed to respond to a request: {e}");
         }
     }
     Ok(())
+}
+
+fn header(name: &str, value: &str) -> Header {
+    Header::from_bytes(name, value).unwrap()
+}
+
+/// Whether a request was sent by rukiew's own pages.
+/// Any website can make the browser POST to localhost, but the browser always says where it came from.
+fn same_origin(request: &tiny_http::Request) -> bool {
+    let value = |name: &'static str| {
+        request
+            .headers()
+            .iter()
+            .find(|h| h.field.equiv(name))
+            .map(|h| h.value.as_str().to_owned())
+    };
+    match (value("Origin"), value("Host")) {
+        (Some(origin), Some(host)) => origin == format!("http://{host}"),
+        _ => false,
+    }
 }
 
 /// Record the repository at `path` as the local clone of every GitHub repo its remotes point at.
@@ -101,6 +136,25 @@ fn register(path: &Path) -> Result<()> {
     });
 
     let mut state = state::load()?;
+    // repos registered to this clone whose remote has since been removed
+    let stale: Vec<String> = state
+        .repos
+        .iter()
+        .filter(|(key, r)| {
+            r.path == root
+                && !remotes
+                    .iter()
+                    .any(|(_, repo)| repo.eq_ignore_ascii_case(key))
+        })
+        .map(|(key, _)| key.clone())
+        .collect();
+    for key in stale {
+        state.repos.remove(&key);
+        println!(
+            "unregistered {key}, {} no longer has a remote pointing at it",
+            root.display()
+        );
+    }
     for ((remote, repo), is_fork) in remotes.into_iter().zip(forks) {
         let previous = state
             .repo(&repo)
