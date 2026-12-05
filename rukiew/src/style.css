@@ -109,7 +109,12 @@ main {
   flex: 1;
   min-width: 0;
   overflow: auto;
-  padding: 12px 16px;
+  /* no top padding: sticky file headers stick inside the padding, leaving a gap above them */
+  padding: 0 16px;
+}
+
+main > :first-child {
+  margin-top: 12px;
 }
 
 .empty {
