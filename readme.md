@@ -4,6 +4,12 @@ A local application for reviewing PRs in a high level structural format.
 Rukiew still presents code to you but does away with line numbers to provide a diff that focuses on the semantic change without plain text formatting getting in the way.
 Well, thats the plan anyway, currently nothing exists.
 
+## Installation
+
+```shell
+cargo install --git https://github.com/rukai/rukiew
+```
+
 ## Goals
 
 * User runs command in local directory to open the application, it automatically diffs the current branch against main/master

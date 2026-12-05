@@ -1,8 +1,17 @@
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 
 use anyhow::Result;
-use clap::Parser;
+use clap::{Parser, ValueEnum};
+use rukiew::text::Style;
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Color {
+    /// Color when writing to a terminal and `NO_COLOR` is not set.
+    Auto,
+    Always,
+    Never,
+}
 
 /// Structurally diff the current branch against main/master.
 #[derive(Parser)]
@@ -15,6 +24,10 @@ struct Args {
     /// Diff against HEAD instead of the working tree, ignoring uncommitted changes.
     #[arg(long)]
     committed: bool,
+
+    /// When to color the output.
+    #[arg(long, value_enum, default_value_t = Color::Auto)]
+    color: Color,
 
     /// Path to the git repository.
     #[arg(default_value = ".")]
@@ -37,7 +50,15 @@ fn main() -> Result<()> {
 
     let review = rukiew::diff(&rukiew::git::repo_name(&args.repo)?, &old, &new);
     let mut stdout = std::io::stdout().lock();
-    match stdout.write_all(rukiew::text::render(&review).as_bytes()) {
+    let color = match args.color {
+        Color::Always => true,
+        Color::Never => false,
+        Color::Auto => {
+            stdout.is_terminal() && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())
+        }
+    };
+    let style = if color { Style::Ansi } else { Style::Plain };
+    match stdout.write_all(rukiew::text::render_styled(&review, style).as_bytes()) {
         // the reader went away, such as `rukiew | head`
         Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
         result => Ok(result?),

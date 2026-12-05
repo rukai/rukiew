@@ -1,4 +1,5 @@
-//! Formats a [`Review`] in the textual format used by the CLI and the test cases.
+//! Formats a [`Review`] as text, either plain in the format used by the test cases,
+//! or colored with ANSI escape codes for a terminal.
 //!
 //! See the readme's "Test cases" section for a description of the format.
 
@@ -6,24 +7,57 @@ use std::fmt::Write;
 
 use crate::*;
 
+/// How rendered text is styled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Style {
+    /// Plain text, with `[-removed-]` and `{+added+}` marking changes within `~` lines.
+    #[default]
+    Plain,
+    /// Colored with ANSI escape codes. Changes within `~` lines are marked by
+    /// background color instead of `[- -]` and `{+ +}`.
+    Ansi,
+}
+
+mod ansi {
+    pub const RESET: &str = "\x1b[0m";
+    pub const BOLD: &str = "\x1b[1m";
+    pub const DIM: &str = "\x1b[2m";
+    pub const RED: &str = "\x1b[31m";
+    pub const GREEN: &str = "\x1b[32m";
+    pub const YELLOW: &str = "\x1b[33m";
+    pub const CYAN: &str = "\x1b[36m";
+    pub const REMOVED_SPAN: &str = "\x1b[31;48;5;52m";
+    pub const ADDED_SPAN: &str = "\x1b[32;48;5;22m";
+}
+
 /// Render a review as text, in exactly the format of a test case's `output.txt`.
 pub fn render(review: &Review) -> String {
-    let mut out = String::new();
+    render_styled(review, Style::Plain)
+}
+
+/// Render a review as text in the given style.
+pub fn render_styled(review: &Review, style: Style) -> String {
+    let mut w = Writer {
+        out: String::new(),
+        ansi: style == Style::Ansi,
+    };
     for (i, file) in review.files.iter().enumerate() {
         if i > 0 {
-            out.push('\n');
+            w.out.push('\n');
         }
-        writeln!(out, "==={}", file.path).unwrap();
+        w.styled(ansi::BOLD, &format!("==={}", file.path));
+        w.out.push('\n');
         match &file.content {
-            FileContent::Rust(module) => render_module(&mut out, module),
-            FileContent::Text(rows) => render_rows(&mut out, rows, 0),
+            FileContent::Rust(module) => w.module(module),
+            FileContent::Text(rows) => w.rows(rows, 0),
             FileContent::Error { message, rows } => {
-                writeln!(out, "!!! failed to parse: {message}").unwrap();
-                render_rows(&mut out, rows, 0);
+                w.styled(ansi::YELLOW, &format!("!!! failed to parse: {message}"));
+                w.out.push('\n');
+                w.rows(rows, 0);
             }
         }
     }
-    out
+    w.out
 }
 
 /// Indentation of a module's contents within its `mod` block.
@@ -36,52 +70,6 @@ fn prefix(kind: LineKind) -> char {
         LineKind::Removed => '-',
         LineKind::Mixed => '~',
     }
-}
-
-fn render_line(out: &mut String, line: &Line, base: usize) {
-    let kind = line.kind();
-    out.push(prefix(kind));
-    for _ in 0..base + line.indent {
-        out.push(' ');
-    }
-    for span in &line.spans {
-        match (kind, span.kind) {
-            (LineKind::Mixed, SpanKind::Removed) => write!(out, "[-{}-]", span.text).unwrap(),
-            (LineKind::Mixed, SpanKind::Added) => write!(out, "{{+{}+}}", span.text).unwrap(),
-            _ => out.push_str(&span.text),
-        }
-    }
-    out.push('\n');
-}
-
-fn render_elision(out: &mut String, e: &Elision, base: usize) {
-    out.push(' ');
-    for _ in 0..base + e.indent {
-        out.push(' ');
-    }
-    out.push_str("…\n");
-}
-
-fn render_rows(out: &mut String, rows: &[Row], base: usize) {
-    for row in rows {
-        match row {
-            Row::Line(line) => render_line(out, line, base),
-            Row::Blank => out.push('\n'),
-            Row::Elided(e) => render_elision(out, e, base),
-        }
-    }
-}
-
-fn render_module(out: &mut String, module: &ModuleDiff) {
-    render_line(out, &module.header, 0);
-    render_scope(out, &module.scope);
-    let close = match module.change {
-        ModuleChange::Added => '+',
-        ModuleChange::Removed => '-',
-        _ => ' ',
-    };
-    out.push(close);
-    out.push_str("}\n");
 }
 
 fn first_indent(item: &ItemDiff) -> usize {
@@ -97,60 +85,197 @@ fn first_indent(item: &ItemDiff) -> usize {
         .unwrap_or(0)
 }
 
-fn render_item(out: &mut String, item: &ItemDiff) {
-    if let ItemChange::Moved { from } = &item.change {
-        out.push('>');
-        for _ in 0..BASE + first_indent(item) {
-            out.push(' ');
-        }
-        writeln!(out, "moved from {from}").unwrap();
-    }
-    match &item.body {
-        ItemBody::Rows(rows) => render_rows(out, rows, BASE),
-        ItemBody::Scope { open, scope, close } => {
-            render_rows(out, open, BASE);
-            render_scope(out, scope);
-            render_line(out, close, BASE);
-        }
-    }
-}
-
 /// Consecutive items of these kinds keep the new layout and are not separated by a blank line.
 fn grouped(item: &ScopeEntry) -> bool {
     matches!(item, ScopeEntry::Item(i) if i.kind == ItemKind::ModuleDecl)
 }
 
-fn render_scope(out: &mut String, scope: &ScopeDiff) {
-    let mut first = true;
-    if !scope.inner_attributes.is_empty() {
-        render_group_entries(out, &scope.inner_attributes);
-        first = false;
+struct Writer {
+    out: String,
+    ansi: bool,
+}
+
+impl Writer {
+    /// Write `text` in `color` when styled. Never contains a newline, so color never spans lines.
+    fn styled(&mut self, color: &str, text: &str) {
+        if self.ansi {
+            write!(self.out, "{color}{text}{}", ansi::RESET).unwrap();
+        } else {
+            self.out.push_str(text);
+        }
     }
-    let mut prev: Option<&ScopeEntry> = None;
-    for entry in &scope.entries {
-        if !first && !(prev.is_some_and(grouped) && grouped(entry)) {
-            out.push('\n');
+
+    fn indent(&mut self, n: usize) {
+        for _ in 0..n {
+            self.out.push(' ');
         }
-        first = false;
-        match entry {
-            ScopeEntry::Item(item) => render_item(out, item),
-            ScopeEntry::Group(group) => render_group_entries(out, &group.entries),
-        }
-        prev = Some(entry);
     }
-    if let Some(e) = &scope.trailing {
-        if !first {
-            out.push('\n');
+
+    fn line(&mut self, line: &Line, base: usize) {
+        let kind = line.kind();
+        let line_color = match kind {
+            LineKind::Added => Some(ansi::GREEN),
+            LineKind::Removed => Some(ansi::RED),
+            _ => None,
+        };
+        if let (true, Some(color)) = (self.ansi, line_color) {
+            // the whole line in one color
+            let mut text = String::new();
+            text.push(prefix(kind));
+            text.extend(std::iter::repeat_n(' ', base + line.indent));
+            for span in &line.spans {
+                text.push_str(&span.text);
+            }
+            self.styled(color, &text);
+            self.out.push('\n');
+            return;
         }
-        render_elision(out, e, BASE);
+        if kind == LineKind::Mixed {
+            self.styled(ansi::YELLOW, "~");
+        } else {
+            self.out.push(prefix(kind));
+        }
+        self.indent(base + line.indent);
+        for span in &line.spans {
+            match (kind, span.kind, self.ansi) {
+                (LineKind::Mixed, SpanKind::Removed, true) => {
+                    self.styled(ansi::REMOVED_SPAN, &span.text)
+                }
+                (LineKind::Mixed, SpanKind::Added, true) => {
+                    self.styled(ansi::ADDED_SPAN, &span.text)
+                }
+                (LineKind::Mixed, SpanKind::Removed, false) => {
+                    write!(self.out, "[-{}-]", span.text).unwrap()
+                }
+                (LineKind::Mixed, SpanKind::Added, false) => {
+                    write!(self.out, "{{+{}+}}", span.text).unwrap()
+                }
+                _ => self.out.push_str(&span.text),
+            }
+        }
+        self.out.push('\n');
+    }
+
+    fn elision(&mut self, e: &Elision, base: usize) {
+        self.out.push(' ');
+        self.indent(base + e.indent);
+        self.styled(ansi::DIM, "…");
+        self.out.push('\n');
+    }
+
+    fn rows(&mut self, rows: &[Row], base: usize) {
+        for row in rows {
+            match row {
+                Row::Line(line) => self.line(line, base),
+                Row::Blank => self.out.push('\n'),
+                Row::Elided(e) => self.elision(e, base),
+            }
+        }
+    }
+
+    fn module(&mut self, module: &ModuleDiff) {
+        self.line(&module.header, 0);
+        self.scope(&module.scope);
+        match module.change {
+            ModuleChange::Added => self.styled(ansi::GREEN, "+}"),
+            ModuleChange::Removed => self.styled(ansi::RED, "-}"),
+            _ => self.out.push_str(" }"),
+        }
+        self.out.push('\n');
+    }
+
+    fn item(&mut self, item: &ItemDiff) {
+        if let ItemChange::Moved { from } = &item.change {
+            let mut text = String::from(">");
+            text.extend(std::iter::repeat_n(' ', BASE + first_indent(item)));
+            write!(text, "moved from {from}").unwrap();
+            self.styled(ansi::CYAN, &text);
+            self.out.push('\n');
+        }
+        match &item.body {
+            ItemBody::Rows(rows) => self.rows(rows, BASE),
+            ItemBody::Scope { open, scope, close } => {
+                self.rows(open, BASE);
+                self.scope(scope);
+                self.line(close, BASE);
+            }
+        }
+    }
+
+    fn scope(&mut self, scope: &ScopeDiff) {
+        let mut first = true;
+        if !scope.inner_attributes.is_empty() {
+            self.group_entries(&scope.inner_attributes);
+            first = false;
+        }
+        let mut prev: Option<&ScopeEntry> = None;
+        for entry in &scope.entries {
+            if !first && !(prev.is_some_and(grouped) && grouped(entry)) {
+                self.out.push('\n');
+            }
+            first = false;
+            match entry {
+                ScopeEntry::Item(item) => self.item(item),
+                ScopeEntry::Group(group) => self.group_entries(&group.entries),
+            }
+            prev = Some(entry);
+        }
+        if let Some(e) = &scope.trailing {
+            if !first {
+                self.out.push('\n');
+            }
+            self.elision(e, BASE);
+        }
+    }
+
+    fn group_entries(&mut self, entries: &[GroupEntry]) {
+        for entry in entries {
+            match entry {
+                GroupEntry::Item(item) => self.item(item),
+                GroupEntry::Elided(e) => self.elision(e, BASE),
+            }
+        }
     }
 }
 
-fn render_group_entries(out: &mut String, entries: &[GroupEntry]) {
-    for entry in entries {
-        match entry {
-            GroupEntry::Item(item) => render_item(out, item),
-            GroupEntry::Elided(e) => render_elision(out, e, BASE),
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strip_ansi(s: &str) -> String {
+        let mut out = String::new();
+        let mut chars = s.chars();
+        while let Some(c) = chars.next() {
+            if c == '\x1b' {
+                for c in chars.by_ref() {
+                    if c == 'm' {
+                        break;
+                    }
+                }
+            } else {
+                out.push(c);
+            }
         }
+        out
+    }
+
+    #[test]
+    fn ansi_matches_plain_without_markers() {
+        let old: Revision = [("lib.rs", "fn a() -> u32 {\n    1\n}\n\nfn b() {}\n")]
+            .into_iter()
+            .collect();
+        let new: Revision = [("lib.rs", "fn a() -> u64 {\n    1\n}\n\nfn c() {}\n")]
+            .into_iter()
+            .collect();
+        let review = diff("example", &old, &new);
+        let plain = render(&review);
+        let ansi = render_styled(&review, Style::Ansi);
+        assert!(plain.contains("[-u32-]{+u64+}"), "{plain}");
+        assert!(ansi.contains(&format!("{}u32{}", ansi::REMOVED_SPAN, ansi::RESET)));
+        assert!(ansi.contains(&format!("{}+    fn c() {{}}{}", ansi::GREEN, ansi::RESET)));
+        let unmarked = ["[-", "-]", "{+", "+}"]
+            .iter()
+            .fold(plain, |s, m| s.replace(m, ""));
+        assert_eq!(strip_ansi(&ansi), unmarked);
     }
 }
