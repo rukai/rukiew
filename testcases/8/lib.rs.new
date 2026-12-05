@@ -1,0 +1,59 @@
+use std::collections::HashMap;
+
+pub struct Order {
+    pub id: u32,
+    pub customer: String,
+    pub items: Vec<(String, u32, u64)>,
+    pub coupon: Option<String>,
+    pub express: bool,
+}
+
+>>> one line reflowed into many, with a parameter removed
+pub fn process_orders(
+    orders: &[Order],
+    discounts: &HashMap<String, u64>,
+    max_total: u64,
+) -> Vec<String> {
+    let mut results = Vec::new();
+    >>> addition within a line that is otherwise unchanged
+    for order in orders.iter().filter(|order| !order.items.is_empty()) {
+        >>> one line reflowed into many with no other change
+        let subtotal: u64 = order
+            .items
+            .iter()
+            .map(|(_, qty, price)| *qty as u64 * price)
+            .sum();
+        let shipping = if order.express { 1500 } else { 0 };
+        >>> a match containing nested scopes is replaced by a multi-line chain
+        let discount = order
+            .coupon
+            .as_ref()
+            .and_then(|code| discounts.get(code))
+            .copied()
+            .unwrap_or(0);
+        let total = (subtotal + shipping).saturating_sub(discount);
+        >>> a nested scope is removed from a scope that is kept
+        if total > max_total {
+            continue;
+        }
+        >>> a new loop with nested scopes is added
+        let mut lines = Vec::new();
+        for (name, qty, price) in &order.items {
+            if *qty > 1 {
+                lines.push(format!("{qty} x {name} @ {price}"));
+            } else {
+                lines.push(format!("{name} @ {price}"));
+            }
+        }
+        >>> one line reflowed into many, with a string literal changed and an argument added
+        let summary = format!(
+            "{}: {} paid {} for {}",
+            order.id,
+            order.customer,
+            total,
+            lines.join(", ")
+        );
+        results.push(summary);
+    }
+    results
+}

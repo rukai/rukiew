@@ -1,0 +1,36 @@
+use std::collections::HashMap;
+
+pub struct Order {
+    pub id: u32,
+    pub customer: String,
+    pub items: Vec<(String, u32, u64)>,
+    pub coupon: Option<String>,
+    pub express: bool,
+}
+
+pub fn process_orders(orders: &[Order], discounts: &HashMap<String, u64>, max_total: u64, verbose: bool) -> Vec<String> {
+    let mut results = Vec::new();
+    for order in orders {
+        let subtotal: u64 = order.items.iter().map(|(_, qty, price)| *qty as u64 * price).sum();
+        let discount = match &order.coupon {
+            Some(code) => {
+                let amount = discounts.get(code).copied().unwrap_or(0);
+                if verbose {
+                    println!("order {} used coupon {code} for {amount}", order.id);
+                }
+                amount
+            }
+            None => 0,
+        };
+        let total = subtotal.saturating_sub(discount);
+        if total > max_total {
+            if verbose {
+                println!("order {} rejected: {total} exceeds {max_total}", order.id);
+            }
+            continue;
+        }
+        let summary = format!("{}: {} paid {}", order.id, order.customer, total);
+        results.push(summary);
+    }
+    results
+}

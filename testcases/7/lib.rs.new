@@ -1,0 +1,28 @@
+pub struct Item {
+    pub name: String,
+    pub price: u64,
+    pub discounted_price: u64,
+    pub in_stock: bool,
+}
+
+pub fn summarize(items: &[Item], min: u64, max: u64) -> String {
+    >>> one line reflowed into many, with a call added and a field replaced
+    let total: u64 = items
+        .iter()
+        .filter(|item| item.in_stock)
+        .map(|item| item.discounted_price)
+        .sum();
+    >>> one line reflowed into many, with a call removed and a call added
+    let names: Vec<&str> = items
+        .iter()
+        .skip(1)
+        .map(|item| item.name.as_str())
+        .collect();
+    >>> many lines reflowed into one, with a condition removed
+    let in_range = total > min && total < max;
+    if in_range {
+        names.join(", ")
+    } else {
+        String::new()
+    }
+}

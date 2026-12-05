@@ -1,0 +1,58 @@
+===lib.rs
+ >>> the removed parameter gets its own row because the other parameters are each on their own row
+ pub fn process_orders(
+     orders: &[Order],
+     discounts: &HashMap<String, u64>,
+     max_total: u64,
+-    verbose: bool,
+ ) -> Vec<String> {
+     …
+~    for order in orders{+.iter().filter(|order| !order.items.is_empty())+} {
+         >>> `subtotal` was only reflowed, so it is hidden
+         …
++        let shipping = if order.express { 1500 } else { 0 };
+         >>> only `let discount =` and `;` are unchanged, so the whole statement is shown as a removal followed by an addition
+         >>> a removed scope has no new layout to follow, so it keeps its old layout
+-        let discount = match &order.coupon {
+-            Some(code) => {
+-                let amount = discounts.get(code).copied().unwrap_or(0);
+-                if verbose {
+-                    println!("order {} used coupon {code} for {amount}", order.id);
+-                }
+-                amount
+-            }
+-            None => 0,
+-        };
++        let discount = order
++            .coupon
++            .as_ref()
++            .and_then(|code| discounts.get(code))
++            .copied()
++            .unwrap_or(0);
+~        let total = {+(+}subtotal{+ + shipping)+}.saturating_sub(discount);
+         if total > max_total {
+-            if verbose {
+-                println!("order {} rejected: {total} exceeds {max_total}", order.id);
+-            }
+             continue;
+         }
++        let mut lines = Vec::new();
++        for (name, qty, price) in &order.items {
++            if *qty > 1 {
++                lines.push(format!("{qty} x {name} @ {price}"));
++            } else {
++                lines.push(format!("{name} @ {price}"));
++            }
++        }
+         let summary = format!(
+~            "{}: {} paid {}{+ for {}+}",
+             order.id,
+             order.customer,
+             >>> the `,` after `total` is new, but a list separator counts as part of the element added or removed next to it, so it is not marked
+             total,
++            lines.join(", ")
+         );
+         …
+     }
+     …
+ }
