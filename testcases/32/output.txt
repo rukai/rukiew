@@ -1,0 +1,64 @@
+===lib.rs
+ mod example {
+     pub enum Command {
+         >>> the variants next to a changed variant are shown with long comments, long attributes and their contents elided
+         >>> only the first 3 lines of a comment are shown
+         /// Lists things.
+         ///
+         /// Shows every thing that can be listed,
+         …
+         >>> the contents of an unchanged variant are elided onto one line
+         List { … },
+         >>> a `…` must replace at least 2 lines, so a 4 line comment is shown in full
+         /// Builds things.
+         ///
+         /// Builds every thing,
+         /// then reports on them.
+         >>> an attribute is only elided when it is over 3 lines, so this one is shown in full
+         #[command(
+             visible_alias = "b"
+         )]
+         Build(BuildOpts),
+         Pair(…),
+         >>> a `…` must replace at least 2 lines, so a variant with a 1 line body is shown in full
+         Single {
+             name: String,
+         },
+         >>> the fields of a changed variant use the field rule too
+         >>> the first 6 fields are not shown, as the enum is changed
+         Archive {
+             …
+             archive_format: ArchiveFormat,
+             >>> the contents of an attribute over 3 lines are elided onto one line
+             #[arg(…)]
+             zstd_level: i32,
+             compression: Compression,
++            profile: Option<String>,
+             output: Output,
+             threads: usize,
+             quiet: bool,
+         },
+     }
+
+     >>> a type only included as context shows its first 6 fields, with long comments and attributes elided
+     pub struct Options {
+         /// The name.
+         ///
+         /// Used everywhere,
+         …
+         #[serde(…)]
+         name: String,
+         host: String,
+         port: u16,
+         user: String,
+         password: String,
+         database: String,
+         …
+     }
+
+     impl Options {
+         pub fn port(&self) -> u16 {
+~            self.port{+ + 1+}
+         }
+     }
+ }

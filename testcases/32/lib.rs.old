@@ -1,0 +1,75 @@
+pub enum Command {
+    /// Lists things.
+    ///
+    /// Shows every thing that can be listed,
+    /// including the hidden things,
+    /// sorted by name.
+    List {
+        #[arg(
+            short = 'T',
+            long,
+            value_enum,
+            value_name = "FMT"
+        )]
+        format: Format,
+        verbose: bool,
+    },
+    /// Builds things.
+    ///
+    /// Builds every thing,
+    /// then reports on them.
+    #[command(
+        visible_alias = "b"
+    )]
+    Build(BuildOpts),
+    Pair(
+        Left,
+        Right,
+    ),
+    Single {
+        name: String,
+    },
+    Archive {
+        cargo_options: CargoOptions,
+        archive_file: Utf8PathBuf,
+        archive_format: ArchiveFormat,
+        #[arg(
+            long,
+            help_heading = "Archive options",
+            value_name = "LEVEL",
+            default_value_t = 0
+        )]
+        zstd_level: i32,
+        compression: Compression,
+        output: Output,
+        threads: usize,
+        quiet: bool,
+    },
+}
+
+pub struct Options {
+    /// The name.
+    ///
+    /// Used everywhere,
+    /// even here,
+    /// and there.
+    #[serde(
+        default,
+        rename = "the-name",
+        deserialize_with = "deserialize_name"
+    )]
+    name: String,
+    host: String,
+    port: u16,
+    user: String,
+    password: String,
+    database: String,
+    timeout: u32,
+    retries: u32,
+}
+
+impl Options {
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+}

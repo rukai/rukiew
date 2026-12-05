@@ -1,14 +1,7 @@
 ===lib.rs
  mod example {
-     >>> the first 6 fields are always shown
+     >>> the first 6 fields are only shown for a type that is included as context, this type is changed
      pub struct Config {
-         pub name: String,
-         pub host: String,
-         pub port: u16,
-         pub user: String,
-         pub password: String,
-         pub database: String,
-         >>> a run of exactly 2 fields is elided
          …
          >>> the changed field is shown with 3 fields on each side of it
          pub retries: u32,
@@ -21,16 +14,8 @@
          …
      }
 
-     >>> only `Timeout` is between the first 6 variants and the 3 variants before the added variant
-     >>> a run of 1 is not elided, so it is shown
      pub enum Event {
-         Started,
-         Stopped,
-         Paused,
-         Resumed,
-         Connected,
-         Disconnected,
-         Timeout,
+         …
          Retry,
          Error,
          Warning,

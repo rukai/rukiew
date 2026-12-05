@@ -46,50 +46,12 @@
          /// List tests in workspace
          ///
          /// This command builds test binaries and queries them for the tests they contain.
-         ///
-         /// Use --verbose to get more information about tests, including test binary paths and skipped
-         /// tests.
-         ///
-         /// Use --message-format json to get machine-readable output.
-         ///
-         /// For more information, see <https://nexte.st/book/listing>.
-         List {
-             #[clap(flatten)]
-             cargo_options: CargoOptions,
-
-             #[clap(flatten)]
-             build_filter: TestBuildFilter,
-
-             /// Output format
-             #[arg(
-                 short = 'T',
-                 long,
-                 value_enum,
-                 default_value_t,
-                 help_heading = "Output options",
-                 value_name = "FMT"
-             )]
-             message_format: MessageFormatOpts,
-
-             /// Type of listing
-             #[arg(
-                 long,
-                 value_enum,
-                 default_value_t,
-                 help_heading = "Output options",
-                 value_name = "TYPE"
-             )]
-             list_type: ListType,
-
-             #[clap(flatten)]
-             reuse_build: ReuseBuildOpts,
-         },
+         …
+         List { … },
          /// Build and run tests
          ///
          /// This command builds test binaries and queries them for the tests they contain,
-         /// then runs each test in parallel.
-         ///
-         /// For more information, see <https://nexte.st/book/running>.
+         …
          #[command(visible_alias = "r")]
          Run(RunOpts),
          /// Build and archive tests
@@ -108,54 +70,29 @@
 +            profile: Option<String>,
 
              /// File to write archive to
-             #[arg(
-                 long,
-                 name = "archive-file",
-                 help_heading = "Archive options",
-                 value_name = "PATH"
-             )]
+             #[arg(…)]
              archive_file: Utf8PathBuf,
 
              /// Archive format
              ///
              /// `auto` uses the file extension to determine the archive format. Currently supported is
              /// `.tar.zst`.
-             #[arg(
-                 long,
-                 value_enum,
-                 help_heading = "Archive options",
-                 value_name = "FORMAT",
-                 default_value_t
-             )]
+             #[arg(…)]
              archive_format: ArchiveFormatOpt,
 
              /// Zstandard compression level (-7 to 22, higher is more compressed + slower)
-             #[arg(
-                 long,
-                 help_heading = "Archive options",
-                 value_name = "LEVEL",
-                 default_value_t = 0,
-                 allow_negative_numbers = true
-             )]
+             #[arg(…)]
              zstd_level: i32,
              // ReuseBuildOpts, while it can theoretically work, is way too confusing so skip it.
          },
          /// Show information about nextest's configuration in this workspace.
          ///
          /// This command shows configuration information about nextest, including overrides applied to
-         /// individual tests.
-         ///
-         /// In the future, this will show more information about configurations and overrides.
-         ShowConfig {
-             #[clap(subcommand)]
-             command: ShowConfigCommand,
-         },
+         …
+         ShowConfig { … },
          /// Manage the nextest installation
          #[clap(name = "self")]
-         Self_ {
-             #[clap(subcommand)]
-             command: SelfCommand,
-         },
+         Self_ { … },
      }
 
      #[derive(Debug)]
@@ -731,12 +668,6 @@
 
      #[derive(Clone, Debug)]
      pub(super) struct DefaultProfileImpl {
-         test_threads: TestThreads,
-         threads_required: ThreadsRequired,
-         retries: RetryPolicy,
-         status_level: StatusLevel,
-         final_status_level: FinalStatusLevel,
-         failure_output: TestOutputDisplay,
          …
          overrides: Vec<DeserializedOverride>,
          scripts: Vec<DeserializedProfileScriptConfig>,
@@ -763,18 +694,6 @@
      #[derive(Clone, Debug, Deserialize)]
      #[serde(rename_all = "kebab-case")]
      pub(super) struct CustomProfileImpl {
-         #[serde(default, deserialize_with = "super::deserialize_retry_policy")]
-         retries: Option<RetryPolicy>,
-         #[serde(default)]
-         test_threads: Option<TestThreads>,
-         #[serde(default)]
-         threads_required: Option<ThreadsRequired>,
-         #[serde(default)]
-         status_level: Option<StatusLevel>,
-         #[serde(default)]
-         final_status_level: Option<FinalStatusLevel>,
-         #[serde(default)]
-         failure_output: Option<TestOutputDisplay>,
          …
          #[serde(default)]
          overrides: Vec<DeserializedOverride>,
@@ -843,9 +762,7 @@
      }
 
      struct Archiver<'a, W: Write> {
-         binary_list: &'a BinaryList,
-         cargo_metadata: &'a str,
-         path_mapper: &'a PathMapper,
+         …
          builder: tar::Builder<Encoder<'static, BufWriter<W>>>,
          unix_timestamp: u64,
          added_files: HashSet<Utf8PathBuf>,

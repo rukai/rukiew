@@ -3,9 +3,9 @@
 use std::collections::{BTreeMap, HashSet};
 
 use crate::lexer::Source;
-use crate::model::{Elision, Row};
+use crate::model::{Elision, Line, Row, SpanKind};
 use crate::render::RowInfo;
-use crate::syntax::{Atom, Elem, GDelim, Group, first_tok_elem, last_tok_elem};
+use crate::syntax::{Atom, Elem, GDelim, Group, first_tok_elem, is_comment, last_tok_elem};
 
 /// A statement, or any other element of a block, in new layout lines.
 #[derive(Debug)]
@@ -13,6 +13,8 @@ pub struct EStmt {
     pub first: usize,
     pub last: usize,
     pub blocks: Vec<EBlock>,
+    /// Runs of leading `//` comment lines, as (first, last) lines.
+    pub comments: Vec<(usize, usize)>,
 }
 
 /// A multi-line group, such as a block, a match body or a vertical list.
@@ -23,27 +25,55 @@ pub struct EBlock {
     pub stmts: Vec<EStmt>,
     pub brace: bool,
     /// Struct fields or enum variants, elided with their own rule.
+    /// This includes the fields of an enum variant.
     pub fields: bool,
+    /// The `[ .. ]` of an attribute.
+    pub attr: bool,
 }
 
+/// `fields` is the group of the item's struct fields or enum variants, if any.
 pub fn build(src: &Source, elem: &Elem, fields: Option<&Group>) -> Option<EStmt> {
+    build_elem(src, elem, fields, false)
+}
+
+/// `is_field` is set for a struct field or enum variant, whose own `{ .. }` or `( .. )` are fields too.
+fn build_elem(src: &Source, elem: &Elem, fields: Option<&Group>, is_field: bool) -> Option<EStmt> {
     let first = first_tok_elem(elem)?;
     let last = last_tok_elem(elem)?;
     let mut blocks = Vec::new();
-    collect_blocks(src, &elem.atoms, fields, &mut blocks);
+    collect_blocks(src, &elem.atoms, fields, is_field, &mut blocks);
+    let mut comments: Vec<(usize, usize)> = Vec::new();
+    for atom in elem.atoms.iter().take_while(|a| is_comment(src, a)) {
+        let Atom::Tok(t) = atom else { continue };
+        let tok = &src.tokens[*t];
+        if !src.text(*t).starts_with("//") || !src.starts_line(*t) {
+            continue;
+        }
+        match comments.last_mut() {
+            Some(run) if run.1 + 1 == tok.line => run.1 = tok.line,
+            _ => comments.push((tok.line, tok.line)),
+        }
+    }
     Some(EStmt {
         first: src.tokens[first].line,
         last: src.tokens[last].end_line,
         blocks,
+        comments,
     })
 }
 
-fn collect_blocks(src: &Source, atoms: &[Atom], fields: Option<&Group>, out: &mut Vec<EBlock>) {
+fn collect_blocks(
+    src: &Source,
+    atoms: &[Atom],
+    fields: Option<&Group>,
+    is_field: bool,
+    out: &mut Vec<EBlock>,
+) {
     for atom in atoms {
-        let group = match atom {
-            Atom::Group(g) => g,
-            Atom::Attr { group, .. } => group,
-            Atom::Generic { group, .. } => group,
+        let (group, attr) = match atom {
+            Atom::Group(g) => (g, false),
+            Atom::Attr { group, .. } => (group, true),
+            Atom::Generic { group, .. } => (group, false),
             Atom::Tok(_) => continue,
         };
         let (Some(open), Some(close)) = (group.open, group.close) else {
@@ -54,16 +84,21 @@ fn collect_blocks(src: &Source, atoms: &[Atom], fields: Option<&Group>, out: &mu
         if open == close {
             continue;
         }
+        let is_fields = fields.is_some_and(|f| std::ptr::eq(f, group))
+            || (is_field
+                && matches!(atom, Atom::Group(_))
+                && matches!(group.delim, GDelim::Brace | GDelim::Paren));
         out.push(EBlock {
             open,
             close,
             stmts: group
                 .elems
                 .iter()
-                .filter_map(|e| build(src, e, None))
+                .filter_map(|e| build_elem(src, e, None, is_fields))
                 .collect(),
             brace: group.delim == GDelim::Brace,
-            fields: fields.is_some_and(|f| std::ptr::eq(f, group)),
+            fields: is_fields,
+            attr,
         });
     }
 }
@@ -75,6 +110,8 @@ struct Ctx {
     ellipsis: BTreeMap<usize, usize>,
     indent: BTreeMap<usize, usize>,
     blank: HashSet<usize>,
+    /// An opening line shown joined with its closing line, by a `…` with this separator.
+    joined: BTreeMap<usize, (usize, &'static str)>,
 }
 
 impl Ctx {
@@ -321,8 +358,10 @@ impl Ctx {
     fn field_rule(&mut self, b: &EBlock, units: &[Option<usize>], changed: &[bool]) {
         let n = units.len();
         let mut shown = vec![false; n];
+        // the first fields show the shape of a type that is only included as context
+        let context_only = !changed.iter().any(|c| *c);
         for u in 0..n {
-            if u < 6 || changed[u] {
+            if (context_only && u < 6) || changed[u] {
                 shown[u] = true;
             }
             if changed[u] {
@@ -361,13 +400,63 @@ impl Ctx {
             if let Some(i) = units[u] {
                 let s = &b.stmts[i];
                 if shown[u] {
-                    self.show_range(prev_last + 1, s.last);
+                    // the lines between fields, such as blank lines
+                    if prev_last + 1 < s.first {
+                        self.show_range(prev_last + 1, s.first - 1);
+                    }
+                    if changed[u] {
+                        self.changed_field(s);
+                    } else {
+                        self.neighbour_field(s);
+                    }
                 }
                 prev_last = s.last;
             }
         }
         if prev_last + 1 < b.close {
             self.show_range(prev_last + 1, b.close - 1);
+        }
+    }
+
+    /// A changed field is shown in full, except that the fields of a changed variant use the field rule.
+    fn changed_field(&mut self, s: &EStmt) {
+        for l in s.first..=s.last {
+            if !s
+                .blocks
+                .iter()
+                .any(|b| b.fields && b.open < l && l < b.close)
+            {
+                self.show.insert(l);
+            }
+        }
+        for b in s.blocks.iter().filter(|b| b.fields) {
+            self.process_block(b);
+        }
+    }
+
+    /// An unchanged field shown next to a change, or at the start of a context type,
+    /// is shown with long comments, long attributes and the contents of a variant elided.
+    fn neighbour_field(&mut self, s: &EStmt) {
+        self.show_range(s.first, s.last);
+        for b in &s.blocks {
+            let long_attr = b.attr && b.close - b.open + 1 > 3;
+            // a `…` must replace at least 2 lines
+            if (b.fields || long_attr) && b.close > b.open + 2 {
+                for l in b.open + 1..=b.close {
+                    self.show.remove(&l);
+                }
+                let sep = if b.brace { " … " } else { "…" };
+                self.joined.insert(b.open, (b.close, sep));
+            }
+        }
+        for &(first, last) in &s.comments {
+            if last >= first + 3 {
+                for l in first + 3..=last {
+                    self.show.remove(&l);
+                }
+                let rest: Vec<usize> = (first + 3..=last).collect();
+                self.elide_lines(&rest);
+            }
         }
     }
 }
@@ -380,6 +469,7 @@ fn ctx(rows: &[RowInfo]) -> Ctx {
         ellipsis: BTreeMap::new(),
         indent: BTreeMap::new(),
         blank: HashSet::new(),
+        joined: BTreeMap::new(),
     };
     for r in rows {
         match (r.line, &r.row) {
@@ -400,12 +490,20 @@ fn ctx(rows: &[RowInfo]) -> Ctx {
 }
 
 fn assemble(rows: Vec<RowInfo>, c: &Ctx) -> Vec<Row> {
+    let lines: BTreeMap<usize, Row> = rows
+        .iter()
+        .filter_map(|r| Some((r.line?, r.row.clone())))
+        .collect();
     let mut out = Vec::new();
     for r in rows {
         match r.line {
             None => out.push(r.row),
             Some(l) => {
-                if c.show.contains(&l) {
+                if let (Some((close, sep)), Row::Line(open)) = (c.joined.get(&l), &r.row)
+                    && let Some(Row::Line(close)) = lines.get(close)
+                {
+                    out.push(Row::Line(join(open, sep, close)));
+                } else if c.show.contains(&l) {
                     out.push(r.row);
                 } else if let Some(&indent) = c.ellipsis.get(&l) {
                     out.push(Row::Elided(Elision { indent }));
@@ -414,6 +512,19 @@ fn assemble(rows: Vec<RowInfo>, c: &Ctx) -> Vec<Row> {
         }
     }
     out
+}
+
+/// An opening line and its closing line, such as `List {` and `},` becoming `List { … },`.
+fn join(open: &Line, sep: &str, close: &Line) -> Line {
+    let mut spans = open.spans.clone();
+    crate::words::push(&mut spans, SpanKind::Unchanged, sep);
+    for span in &close.spans {
+        crate::words::push(&mut spans, span.kind, &span.text);
+    }
+    Line {
+        indent: open.indent,
+        spans,
+    }
 }
 
 /// Elide the rows of an item.

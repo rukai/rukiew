@@ -187,9 +187,14 @@ rustfmt only formats a macro call whose input parses as Rust, so the input of an
   * Lines are counted in the new layout, blank lines included.
 * Struct fields and enum variants use their own elision rule instead of the 6 line rule.
   This applies whether the struct or enum is changed or only included as context.
-  * The first 6 fields/variants are always shown.
+  * When the struct or enum is only included as context, its first 6 fields/variants are shown.
   * Every `~`, `+` or `-` field/variant is shown, along with the 3 fields/variants on each side of it.
   * Every other field/variant is elided, each consecutive run of them is replaced with a single `…` line.
+  * A `~`, `+` or `-` field/variant is shown in full, except that the fields of a changed variant use this rule too.
+  * Every other shown field/variant is shortened:
+    * Only the first 3 lines of each comment are shown, the rest is replaced with a `…` line.
+    * The contents of an attribute over 3 lines are replaced with `…` on one line, such as `#[arg(…)]`.
+    * The contents of a variant's `{ .. }` or `( .. )` are replaced with `…` on one line, such as `List { … },`.
 * A `…` must replace at least 2 lines or fields/variants, a run of 1 is shown instead.
   This applies to every elision, including the contents of a block in a context statement.
 * A `…` line has the ` ` prefix and is indented to match the first line it replaces.
