@@ -1,0 +1,54 @@
+use std::fmt;
+
+pub trait Shape {
+    const SIDES: u32;
+
+    fn area(&self) -> f64;
+
+    fn name(&self) -> String;
+
+    fn describe(&self) -> String {
+        format!("{} with area {}", self.name(), self.area())
+    }
+}
+
+>>> the trait impl is moved above the struct
+impl Shape for Circle {
+    const SIDES: u32 = 0;
+
+    fn area(&self) -> f64 {
+        std::f64::consts::PI * self.radius * self.radius
+    }
+
+    fn name(&self) -> String {
+        String::from("circle")
+    }
+}
+
+pub struct Circle {
+    pub radius: f64,
+}
+
+impl Circle {
+    pub fn new(radius: f64) -> Self {
+        Circle { radius }
+    }
+}
+
+impl fmt::Display for Circle {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "circle of radius {}", self.radius)
+    }
+}
+
+impl Shape for f64 {
+    const SIDES: u32 = 0;
+
+    fn area(&self) -> f64 {
+        *self
+    }
+
+    fn name(&self) -> String {
+        String::from("area")
+    }
+}

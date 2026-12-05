@@ -1,15 +1,17 @@
-===example (lib.rs)
- pub fn report(values: &[i64]) -> String {
-     >>> 8 lines are between the signature and the change, so they are elided, except for context next to the change
-     >>> the closest statement is a 6 line `for`, it is over 3 lines but at least one statement is always kept, so its contents are elided
-     …
-     for value in values {
+===lib.rs
+ mod example {
+     pub fn report(values: &[i64]) -> String {
+         >>> 8 lines are between the signature and the change, so they are elided, except for context next to the change
+         >>> the closest statement is a 6 line `for`, it is over 3 lines but at least one statement is always kept, so its contents are elided
+         …
+         for value in values {
+             …
+         }
+~        let average = if count > 0 { total / count } else { [-0-]{+total+} };
+         >>> 10 lines are between the change and the closing `}`, so they are elided, except for the 3 single line statements closest to the change
+         let mut lines = Vec::new();
+         lines.push(format!("total: {total}"));
+         lines.push(format!("count: {count}"));
          …
      }
-~    let average = if count > 0 { total / count } else { [-0-]{+total+} };
-     >>> 10 lines are between the change and the closing `}`, so they are elided, except for the 3 single line statements closest to the change
-     let mut lines = Vec::new();
-     lines.push(format!("total: {total}"));
-     lines.push(format!("count: {count}"));
-     …
  }

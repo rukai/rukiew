@@ -1,17 +1,30 @@
-===example (lib.rs)
->>> module declarations are unordered items of the parent module
-+pub mod net;
+>>> files are sorted alphabetically by path
+>>> a module that was added has its `mod` line and closing `}` marked as added
+===config/defaults.rs
++mod example::config::defaults {
++    pub const PORT: u16 = 8080;
++}
 
 >>> config moved from config.rs to config/mod.rs, only the new file path is shown
 >>> the move alone is not a change, it only appears because a module declaration was added
-===example::config (config/mod.rs)
-+pub mod defaults;
+===config/mod.rs
+ mod example::config {
++    pub mod defaults;
 
->>> modules are sorted alphabetically by full module path
-===example::config::defaults (config/defaults.rs)
-+pub const PORT: u16 = 8080;
+     …
+ }
 
-===example::net (net.rs)
-+pub fn connect(port: u16) -> bool {
-+    port != 0
+===lib.rs
+ mod example {
+     >>> module declarations are unordered items of the parent module
++    pub mod net;
+
+     …
+ }
+
+===net.rs
++mod example::net {
++    pub fn connect(port: u16) -> bool {
++        port != 0
++    }
 +}

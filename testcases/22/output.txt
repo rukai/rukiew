@@ -1,0 +1,48 @@
+===lib.rs
+ mod example {
+     >>> a trait definition is an unordered scope like an impl block, it is not given any context
+     >>> associated constants are unordered, like methods
+     pub trait Shape {
++        const SIDES: u32;
+
++        fn describe(&self) -> String {
++            format!("{} with area {}", self.name(), self.area())
++        }
+
+         >>> the unchanged required methods are marked by the `…`
+         …
+     }
+
+     >>> Circle is defined in this module, so it is shown as context and its changed impl blocks follow it
+     >>> the trait impl comes before the struct in the new file, but impl blocks are always placed directly after their type
+     pub struct Circle {
+         pub radius: f64,
+     }
+
+     >>> the trait definition is not included as context for a trait impl
+     impl Shape for Circle {
++        const SIDES: u32 = 0;
+
+         fn area(&self) -> f64 {
+~            [-3.14-]{+std::f64::consts::PI+} * self.radius * self.radius
+         }
+
+         …
+     }
+
+     >>> the unchanged `impl Circle` is not shown, the changed impl blocks of Circle are in the order they appear in the new file
+     impl fmt::Display for Circle {
+         fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+~            write!(f, "circle {+of radius +}{}", self.radius)
+         }
+     }
+
+     >>> f64 is not defined in this module, so the impl block has no context and is placed like any other item
+     impl Shape for f64 {
++        const SIDES: u32 = 0;
+
+         …
+     }
+
+     …
+ }

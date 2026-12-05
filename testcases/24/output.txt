@@ -1,0 +1,39 @@
+===lib.rs
+ mod example {
+     >>> Meters is shown as context for its changed impl blocks
+     pub struct Meters {
+         pub value: f64,
+     }
+
+     >>> there are two `impl Meters` blocks with the same match, so they are paired up in file order
+     >>> the first is unchanged and not shown, the second has an added method
+     impl Meters {
++        pub fn half(&self) -> f64 {
++            self.value / 2.0
++        }
+
+         …
+     }
+
+     >>> the `&` is removed from the self type, so this impl block belongs to Meters
+     impl std::ops::Neg for &Meters {
+         fn neg(self) -> Meters {
++            debug_assert!(self.value.is_finite());
+             Meters { value: -self.value }
+         }
+
+         >>> the unchanged associated type is not shown
+         …
+     }
+
+     >>> the impl block was removed but Meters still exists, so it is shown with Meters as context
+     >>> it is placed after `impl Neg for &Meters`, the item before it in the old file
+-    impl Clone for Meters {
+-        fn clone(&self) -> Self {
+-            Meters { value: self.value }
+-        }
+-    }
+
+     >>> the unchanged first `impl Meters` is not shown
+     …
+ }

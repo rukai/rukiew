@@ -1,17 +1,21 @@
-===example (lib.rs)
- pub fn summarize(items: &[Item], min: u64, max: u64) -> String {
-     >>> the chain is shown with its new line placement; only the added call is marked as an addition
-     let total: u64 = items
-         .iter()
-+        .filter(|item| item.in_stock)
-         .map(|item| item.price)
-         .sum();
-     >>> `names` was only reflowed, so it is shown unmarked in its new layout
-     let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
-~    let in_range = total > min && total < max{+ && !names.is_empty()+};
-     if in_range {
-         names.join(", ")
-     } else {
-         String::new()
+===lib.rs
+ mod example {
+     pub fn summarize(items: &[Item], min: u64, max: u64) -> String {
+         >>> the chain is shown with its new line placement; only the added call is marked as an addition
+         let total: u64 = items
+             .iter()
++            .filter(|item| item.in_stock)
+             .map(|item| item.price)
+             .sum();
+         >>> `names` was only reflowed, so it is shown unmarked in its new layout
+         let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
+~        let in_range = total > min && total < max{+ && !names.is_empty()+};
+         if in_range {
+             names.join(", ")
+         } else {
+             String::new()
+         }
      }
+
+     …
  }

@@ -1,0 +1,25 @@
+pub mod shapes;
+
+pub struct Wrapper<T> {
+    pub inner: T,
+}
+
+impl<T> From<T> for Wrapper<T> {
+    fn from(inner: T) -> Self {
+        Wrapper { inner }
+    }
+}
+
+>>> only a bound in the impl parameters changed
+impl<T: Clone + Default> Wrapper<T> {
+    pub fn get(&self) -> T {
+        self.inner.clone()
+    }
+}
+
+>>> the trait changed from `From<u32>` to `From<u64>`
+impl From<u64> for shapes::Square {
+    fn from(side: u64) -> Self {
+        shapes::Square { side: side as u32 }
+    }
+}

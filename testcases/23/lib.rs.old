@@ -1,0 +1,23 @@
+pub mod shapes;
+
+pub struct Wrapper<T> {
+    pub inner: T,
+}
+
+impl<T> From<T> for Wrapper<T> {
+    fn from(inner: T) -> Self {
+        Wrapper { inner }
+    }
+}
+
+impl<T: Clone> Wrapper<T> {
+    pub fn get(&self) -> T {
+        self.inner.clone()
+    }
+}
+
+impl From<u32> for shapes::Square {
+    fn from(side: u32) -> Self {
+        shapes::Square { side }
+    }
+}

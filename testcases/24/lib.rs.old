@@ -1,0 +1,29 @@
+pub struct Meters {
+    pub value: f64,
+}
+
+impl Meters {
+    pub fn new(value: f64) -> Self {
+        Meters { value }
+    }
+}
+
+impl Meters {
+    pub fn double(&self) -> f64 {
+        self.value * 2.0
+    }
+}
+
+impl std::ops::Neg for &Meters {
+    type Output = Meters;
+
+    fn neg(self) -> Meters {
+        Meters { value: -self.value }
+    }
+}
+
+impl Clone for Meters {
+    fn clone(&self) -> Self {
+        Meters { value: self.value }
+    }
+}

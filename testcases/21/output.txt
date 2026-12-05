@@ -1,17 +1,23 @@
->>> tools/gen/main.rs is not pointed to by any `mod` declaration, so it is a crate root
->>> its stem is `main` and tools/gen has no Cargo.toml, so the crate is named after the directory
-===gen::templates (tools/gen/templates.rs)
-~pub const HEADER: &str = "// generated{+ by gen+}";
-
->>> net/src/lib.rs is the library root of the package in net/Cargo.toml, so the crate is named after the package, with `-` replaced by `_`
-===net_utils::tcp (net/src/tcp.rs)
- pub fn connect(port: u16) -> bool {
-~    port != 0{+ && port != 80+}
+>>> net/src/main.rs is named after net/Cargo.toml's package, which collides with the library
+>>> the library keeps the plain name and the other crate root gets its file path appended
+===net/src/main.rs
+ mod net_utils[net/src/main.rs] {
+     fn main() {
+~        println!("{}", net_utils::tcp::connect([-8080-]{+443+}));
+     }
  }
 
->>> net/src/main.rs is named after net/Cargo.toml's package too, which collides with the library
->>> the library keeps the plain name and the other crate root gets its file path appended
-===net_utils[net/src/main.rs] (net/src/main.rs)
- fn main() {
-~    println!("{}", net_utils::tcp::connect([-8080-]{+443+}));
+>>> net/src/lib.rs is the library root of the package in net/Cargo.toml, so the crate is named after the package, with `-` replaced by `_`
+===net/src/tcp.rs
+ mod net_utils::tcp {
+     pub fn connect(port: u16) -> bool {
+~        port != 0{+ && port != 80+}
+     }
+ }
+
+>>> tools/gen/main.rs is not pointed to by any `mod` declaration, so it is a crate root
+>>> its stem is `main` and tools/gen has no Cargo.toml, so the crate is named after the directory
+===tools/gen/templates.rs
+ mod gen::templates {
+~    pub const HEADER: &str = "// generated{+ by gen+}";
  }

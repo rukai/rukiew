@@ -1,17 +1,25 @@
-===example::config (config.rs)
->>> parse_port was moved, so it is only shown in its new module
->>> default_port changed as it moved, so it is not a move but a removal and an addition
--pub fn default_port() -> u16 {
--    8080
--}
+===config.rs
+ mod example::config {
+     >>> parse_port was moved, so it is only shown in its new module
+     >>> default_port changed as it moved, so it is not a move but a removal and an addition
+-    pub fn default_port() -> u16 {
+-        8080
+-    }
 
-===example::util (util.rs)
->>> a moved item is shown in its new module with its body elided
->moved from example::config
- pub fn parse_port(value: &str) -> Option<u16> {
      …
  }
 
-+pub fn default_port() -> u16 {
-+    8000
-+}
+===util.rs
+ mod example::util {
+     >>> a moved item is shown in its new module with its body elided
+>    moved from example::config
+     pub fn parse_port(value: &str) -> Option<u16> {
+         …
+     }
+
++    pub fn default_port() -> u16 {
++        8000
++    }
+
+     …
+ }

@@ -1,49 +1,54 @@
-===example (lib.rs)
->>> total has no item before it in the old file, so it is placed first
--pub fn total(stack: &Stack) -> i32 {
--    stack.items.iter().sum()
--}
-
- pub struct Stack {
-     items: Vec<i32>,
- }
-
- impl Stack {
-~    pub fn pop(&mut self) -> [-Option<i32>-]{+i32+} {
-~        self.items.pop(){+.unwrap_or_default()+}
-     }
-
-     >>> push is unchanged so it is not shown, peek follows pop as in the new file
-~    pub fn peek(&self) -> Option<[-&-]i32> {
-~        self.items.last(){+.copied()+}
-     }
-
-     >>> clear is placed after is_empty, which is unchanged and not shown
-     >>> the removed clear and the added top land in the same position, so the removed item comes first
--    pub fn clear(&mut self) {
--        self.items.clear();
+===lib.rs
+ mod example {
+     >>> total has no item before it in the old file, so it is placed first
+-    pub fn total(stack: &Stack) -> i32 {
+-        stack.items.iter().sum()
 -    }
 
-+    pub fn top(&self, n: usize) -> &[i32] {
-+        let start = self.items.len().saturating_sub(n);
-+        &self.items[start..]
+     pub struct Stack {
+         items: Vec<i32>,
+     }
+
+     impl Stack {
+~        pub fn pop(&mut self) -> [-Option<i32>-]{+i32+} {
+~            self.items.pop(){+.unwrap_or_default()+}
+         }
+
+         >>> push is unchanged so it is not shown, peek follows pop as in the new file
+~        pub fn peek(&self) -> Option<[-&-]i32> {
+~            self.items.last(){+.copied()+}
+         }
+
+         >>> clear is placed after is_empty, which is unchanged and not shown
+         >>> the removed clear and the added top land in the same position, so the removed item comes first
+-        pub fn clear(&mut self) {
+-            self.items.clear();
+-        }
+
++        pub fn top(&self, n: usize) -> &[i32] {
++            let start = self.items.len().saturating_sub(n);
++            &self.items[start..]
++        }
+
+         …
+     }
+
+     pub fn describe(stack: &Stack) -> String {
+         >>> consecutive changed words are merged into one removal followed by one addition
+~        format!("{+stack of +}{} [-items in total-]{+values on the stack+}", stack.len())
+     }
+
+     >>> smallest is placed after largest, which is unchanged and not shown
+     >>> the removed smallest and the added average land in the same position, so the removed item comes first
+-    pub fn smallest(stack: &Stack) -> Option<i32> {
+-        stack.items.iter().copied().min()
+-    }
+
++    pub fn average(stack: &Stack) -> Option<i32> {
++        let len = i32::try_from(stack.len()).ok()?;
++        stack.items.iter().sum::<i32>().checked_div(len)
 +    }
 
+     >>> largest is unchanged and not shown
      …
  }
-
- pub fn describe(stack: &Stack) -> String {
-     >>> consecutive changed words are merged into one removal followed by one addition
-~    format!("{+stack of +}{} [-items in total-]{+values on the stack+}", stack.len())
- }
-
->>> smallest is placed after largest, which is unchanged and not shown
->>> the removed smallest and the added average land in the same position, so the removed item comes first
--pub fn smallest(stack: &Stack) -> Option<i32> {
--    stack.items.iter().copied().min()
--}
-
-+pub fn average(stack: &Stack) -> Option<i32> {
-+    let len = i32::try_from(stack.len()).ok()?;
-+    stack.items.iter().sum::<i32>().checked_div(len)
-+}

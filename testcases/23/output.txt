@@ -1,0 +1,30 @@
+===lib.rs
+ mod example {
+     >>> Wrapper is shown as context for its changed impl block
+     pub struct Wrapper<T> {
+         pub inner: T,
+     }
+
+     >>> the `impl<..>` parameters are not used to match impl blocks, so changing a bound is a change to the header line
+     >>> the method is unchanged, so it is marked by the `…`
+~    impl<T: Clone{+ + Default+}> Wrapper<T> {
+         …
+     }
+
+     >>> the trait is part of the match, so these are different impl blocks, shown as a removal and an addition
+     >>> Square is defined in another module, so there is no context
+     >>> the removed impl block is placed after `impl Wrapper`, the item before it in the old file
+-    impl From<u32> for shapes::Square {
+-        fn from(side: u32) -> Self {
+-            shapes::Square { side }
+-        }
+-    }
+
++    impl From<u64> for shapes::Square {
++        fn from(side: u64) -> Self {
++            shapes::Square { side: side as u32 }
++        }
++    }
+
+     …
+ }

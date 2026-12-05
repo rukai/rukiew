@@ -1,23 +1,27 @@
-===example (lib.rs)
- pub fn summarize(items: &[Item], min: u64, max: u64) -> String {
-     >>> the old statement was on one line, it is shown in the new layout and the old line placement is never shown
-     let total: u64 = items
-         .iter()
-+        .filter(|item| item.in_stock)
-~        .map(|item| item.[-price-]{+discounted_price+})
-         .sum();
-     >>> a removed call gets the row the new layout would have given it
-     let names: Vec<&str> = items
-         .iter()
--        .filter(|item| item.in_stock)
-+        .skip(1)
-         .map(|item| item.name.as_str())
-         .collect();
-     >>> this was three lines in the old version, it is shown on one line to match the new layout
-~    let in_range = total > min && total < max[- && !names.is_empty()-];
-     if in_range {
-         names.join(", ")
-     } else {
-         String::new()
+===lib.rs
+ mod example {
+     pub fn summarize(items: &[Item], min: u64, max: u64) -> String {
+         >>> the old statement was on one line, it is shown in the new layout and the old line placement is never shown
+         let total: u64 = items
+             .iter()
++            .filter(|item| item.in_stock)
+~            .map(|item| item.[-price-]{+discounted_price+})
+             .sum();
+         >>> a removed call gets the row the new layout would have given it
+         let names: Vec<&str> = items
+             .iter()
+-            .filter(|item| item.in_stock)
++            .skip(1)
+             .map(|item| item.name.as_str())
+             .collect();
+         >>> this was three lines in the old version, it is shown on one line to match the new layout
+~        let in_range = total > min && total < max[- && !names.is_empty()-];
+         if in_range {
+             names.join(", ")
+         } else {
+             String::new()
+         }
      }
+
+     …
  }

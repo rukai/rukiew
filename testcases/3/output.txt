@@ -1,61 +1,63 @@
-===example (lib.rs)
- >>> the enum is unchanged context, only its first 6 variants are shown
- enum KeyboardKey {
-     A,
-     B,
-     C,
-     D,
-     E,
-     F,
-     …
- }
-
- impl KeyboardKey {
-     fn print(&self) {
-         >>> match arms are part of a function implementation, so they are ordered
-         match self {
-             KeyboardKey::A => println!("a"),
-             KeyboardKey::B => println!("b"),
-~            KeyboardKey::C => println!("[-see-]{+c+}"),
-             >>> 7 lines between two changed lines is more than 6, so they are elided, except the 3 lines closest to each changed line
-             >>> that leaves only 1 line to elide, a run of 1 is shown instead
-             KeyboardKey::D => println!("d"),
-             KeyboardKey::E => println!("e"),
-             KeyboardKey::F => println!("f"),
-             KeyboardKey::G => println!("g"),
-             KeyboardKey::H => println!("h"),
-             KeyboardKey::I => println!("i"),
-             KeyboardKey::J => println!("j"),
-~            KeyboardKey::K => println!("[-j-]{+k+}"),
-             >>> exactly 6 lines between a changed line and the closing `}`, so they are shown
-             KeyboardKey::L => println!("l"),
-             KeyboardKey::M => println!("m"),
-             KeyboardKey::N => println!("n"),
-             KeyboardKey::O => println!("o"),
-             KeyboardKey::P => println!("p"),
-             KeyboardKey::Q => println!("q"),
-         }
+===lib.rs
+ mod example {
+     >>> the enum is unchanged context, only its first 6 variants are shown
+     enum KeyboardKey {
+         A,
+         B,
+         C,
+         D,
+         E,
+         F,
+         …
      }
 
-     fn strange_print(&self, foo: i32) {
-         match self {
-             KeyboardKey::A if foo > 10 => println!("a"),
-             KeyboardKey::B => println!("b"),
-             KeyboardKey::C => println!("c"),
-             KeyboardKey::D => println!("d"),
-             >>> `KeyboardKey::E => {` and `if bar == 40 {` must be displayed as they open scopes containing a change
-             KeyboardKey::E => {
-                 >>> 7 lines between them are elided, neither end is a changed line so no extra lines are kept
-                 >>> the ellipsis is indented to match the first line it replaces
-                 …
-                 if bar == 40 {
-                     for _ in 0..10 {
-~                        println!("something strange [-{foo}-]{+{bar}+}");
+     impl KeyboardKey {
+         fn print(&self) {
+             >>> match arms are part of a function implementation, so they are ordered
+             match self {
+                 KeyboardKey::A => println!("a"),
+                 KeyboardKey::B => println!("b"),
+~                KeyboardKey::C => println!("[-see-]{+c+}"),
+                 >>> 7 lines between two changed lines is more than 6, so they are elided, except the 3 lines closest to each changed line
+                 >>> that leaves only 1 line to elide, a run of 1 is shown instead
+                 KeyboardKey::D => println!("d"),
+                 KeyboardKey::E => println!("e"),
+                 KeyboardKey::F => println!("f"),
+                 KeyboardKey::G => println!("g"),
+                 KeyboardKey::H => println!("h"),
+                 KeyboardKey::I => println!("i"),
+                 KeyboardKey::J => println!("j"),
+~                KeyboardKey::K => println!("[-j-]{+k+}"),
+                 >>> exactly 6 lines between a changed line and the closing `}`, so they are shown
+                 KeyboardKey::L => println!("l"),
+                 KeyboardKey::M => println!("m"),
+                 KeyboardKey::N => println!("n"),
+                 KeyboardKey::O => println!("o"),
+                 KeyboardKey::P => println!("p"),
+                 KeyboardKey::Q => println!("q"),
+             }
+         }
+
+         fn strange_print(&self, foo: i32) {
+             match self {
+                 KeyboardKey::A if foo > 10 => println!("a"),
+                 KeyboardKey::B => println!("b"),
+                 KeyboardKey::C => println!("c"),
+                 KeyboardKey::D => println!("d"),
+                 >>> `KeyboardKey::E => {` and `if bar == 40 {` must be displayed as they open scopes containing a change
+                 KeyboardKey::E => {
+                     >>> 7 lines between them are elided, neither end is a changed line so no extra lines are kept
+                     >>> the ellipsis is indented to match the first line it replaces
+                     …
+                     if bar == 40 {
+                         for _ in 0..10 {
+~                            println!("something strange [-{foo}-]{+{bar}+}");
+                         }
                      }
                  }
+                 KeyboardKey::F => println!("f"),
+~                _ => panic!({+"uh oh"+})
              }
-             KeyboardKey::F => println!("f"),
-~            _ => panic!({+"uh oh"+})
          }
      }
  }

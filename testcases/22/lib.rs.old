@@ -1,0 +1,42 @@
+use std::fmt;
+
+pub trait Shape {
+    fn area(&self) -> f64;
+    fn name(&self) -> String;
+}
+
+pub struct Circle {
+    pub radius: f64,
+}
+
+impl Circle {
+    pub fn new(radius: f64) -> Self {
+        Circle { radius }
+    }
+}
+
+impl Shape for Circle {
+    fn area(&self) -> f64 {
+        3.14 * self.radius * self.radius
+    }
+
+    fn name(&self) -> String {
+        String::from("circle")
+    }
+}
+
+impl fmt::Display for Circle {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "circle {}", self.radius)
+    }
+}
+
+impl Shape for f64 {
+    fn area(&self) -> f64 {
+        *self
+    }
+
+    fn name(&self) -> String {
+        String::from("area")
+    }
+}

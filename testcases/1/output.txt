@@ -1,23 +1,25 @@
-===example (lib.rs)
- >>> struct definition is included as context
- struct Person {
-     name: String,
-     age: i32
- }
-
- impl Person {
-~    fn greet(&self{+, other: &str+}) -> String {
-~        format!("{} says hi{+ to {other}+}", self.name)
+===lib.rs
+ mod example {
+     >>> struct definition is included as context
+     struct Person {
+         name: String,
+         age: i32
      }
 
-     >>> diffed functions come first even if there are other methods before it in the file.
-+    fn describe(&self) -> String {
-+        let name = &self.name;
-+        let age = &self.age;
-+        format!("{name} is {age} years old")
-+    }
+     impl Person {
+~        fn greet(&self{+, other: &str+}) -> String {
+~            format!("{} says hi{+ to {other}+}", self.name)
+         }
 
-     >>> ellipsis indicates there are other methods with no changes
-     >>> it always comes last even if the excluded methods came before the diffed methods
-     …
+         >>> diffed functions come first even if there are other methods before it in the file.
++        fn describe(&self) -> String {
++            let name = &self.name;
++            let age = &self.age;
++            format!("{name} is {age} years old")
++        }
+
+         >>> ellipsis indicates there are other methods with no changes
+         >>> it always comes last even if the excluded methods came before the diffed methods
+         …
+     }
  }
