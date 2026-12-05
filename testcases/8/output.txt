@@ -15,9 +15,9 @@
                  .iter()
                  .map(|(_, qty, price)| *qty as u64 * price)
                  .sum();
-+            let shipping = if order.express { 1500 } else { 0 };
              >>> only `let discount =` and `;` are unchanged, so the whole statement is shown as a removal followed by an addition
              >>> a removed scope has no new layout to follow, so it keeps its old layout
+             >>> removed rows come before added rows, so the removed `let discount` comes before the added `let shipping`
 -            let discount = match &order.coupon {
 -                Some(code) => {
 -                    let amount = discounts.get(code).copied().unwrap_or(0);
@@ -28,6 +28,7 @@
 -                }
 -                None => 0,
 -            };
++            let shipping = if order.express { 1500 } else { 0 };
 +            let discount = order
 +                .coupon
 +                .as_ref()

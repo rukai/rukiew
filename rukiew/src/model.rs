@@ -74,9 +74,6 @@ pub struct ModuleDiff {
     /// The synthetic `mod <path> {` line.
     /// For a renamed module the path change is marked in its spans.
     pub header: Line,
-    /// The module's inner attributes, such as `#![allow(dead_code)]`.
-    /// Empty unless one of them changed.
-    pub inner_attributes: Vec<Row>,
     pub scope: ScopeDiff,
 }
 
@@ -94,16 +91,33 @@ pub enum ModuleChange {
 /// The shown contents of an unordered scope: a module, impl block or trait definition.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ScopeDiff {
+    /// The scope's inner attributes, such as `#![allow(dead_code)]`.
+    /// Empty unless one of them changed.
+    pub inner_attributes: Vec<GroupEntry>,
     /// In display order, as described in the readme's "Ordering" section.
     pub entries: Vec<ScopeEntry>,
+    /// A `…` at the end of the scope, marking items that are not shown.
+    pub trailing: Option<Elision>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScopeEntry {
     Item(ItemDiff),
-    /// A `…` standing in for items that are not shown.
-    /// Either hidden members of an ordered list, such as use statements,
-    /// or the `…` at the end of the scope marking all other unshown items.
+    /// An ordered list of module level constants, use statements or type aliases.
+    Group(GroupDiff),
+}
+
+/// An ordered list of items of the same kind, displayed without blank lines between them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupDiff {
+    pub kind: ItemKind,
+    pub entries: Vec<GroupEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GroupEntry {
+    Item(ItemDiff),
+    /// A `…` standing in for hidden members of the list.
     Elided(Elision),
 }
 
@@ -126,8 +140,11 @@ pub enum ItemKind {
     Union,
     Trait,
     Impl,
-    /// `mod foo;` or `mod foo { .. }`, the two are considered the same item.
+    /// An inline module, `mod foo { .. }`.
+    /// It is matched with a module declaration of the same name, the two are considered the same item.
     Module,
+    /// A module declaration, `mod foo;`.
+    ModuleDecl,
     TypeAlias,
     Const,
     Static,
@@ -135,6 +152,8 @@ pub enum ItemKind {
     ExternCrate,
     MacroRules,
     MacroCall,
+    /// An inner attribute, such as `#![allow(dead_code)]`.
+    Attribute,
     /// Anything else, such as `extern "C" { .. }` blocks.
     Other,
 }
@@ -178,16 +197,16 @@ pub enum Row {
 /// A `…` standing in for elided lines, fields, variants or items.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Elision {
-    /// Indentation in columns, relative to the enclosing item or scope,
-    /// matching the first line it replaces.
+    /// Indentation in columns, see [`Line::indent`].
     pub indent: usize,
 }
 
 /// A single line of code, shown in the new layout.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Line {
-    /// Indentation in columns, relative to the start column of the enclosing
-    /// item. Nesting within modules and scopes is added by the caller.
+    /// Indentation in columns, relative to the contents of the file's `mod` block.
+    /// This is the line's indentation in the source file, so items of an inline
+    /// module are indented further than the items of the file's own module.
     pub indent: usize,
     pub spans: Vec<Span>,
 }

@@ -1,0 +1,85 @@
+//! A plain line based diff, for non-Rust files and files that fail to parse.
+
+use crate::lcs::{Tie, lcs};
+use crate::model::{Elision, Line, Row, Span, SpanKind};
+
+const CONTEXT: usize = 3;
+
+fn row(text: &str, kind: SpanKind) -> Row {
+    if text.trim().is_empty() {
+        return Row::Blank;
+    }
+    let trimmed = text.trim_start();
+    Row::Line(Line {
+        indent: text.len() - trimmed.len(),
+        spans: vec![Span {
+            kind,
+            text: trimmed.trim_end().to_owned(),
+        }],
+    })
+}
+
+pub fn diff(old: &str, new: &str) -> Vec<Row> {
+    let ol: Vec<&str> = old.lines().collect();
+    let nl: Vec<&str> = new.lines().collect();
+    let pairs = lcs(&ol, &nl, |a, b| a.trim_end() == b.trim_end(), Tie::SkipOld);
+
+    // (row, changed)
+    let mut all: Vec<(Row, bool)> = Vec::new();
+    let (mut pi, mut pj) = (0, 0);
+    for k in 0..=pairs.len() {
+        let (i, j) = if k < pairs.len() {
+            pairs[k]
+        } else {
+            (ol.len(), nl.len())
+        };
+        for line in &ol[pi..i] {
+            all.push((row(line, SpanKind::Removed), true));
+        }
+        for line in &nl[pj..j] {
+            all.push((row(line, SpanKind::Added), true));
+        }
+        if k < pairs.len() {
+            all.push((row(nl[j], SpanKind::Unchanged), false));
+        }
+        pi = i + 1;
+        pj = j + 1;
+    }
+
+    let n = all.len();
+    let mut show = vec![false; n];
+    for (i, (_, changed)) in all.iter().enumerate() {
+        if *changed {
+            for s in show
+                .iter_mut()
+                .take((i + CONTEXT + 1).min(n))
+                .skip(i.saturating_sub(CONTEXT))
+            {
+                *s = true;
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < n {
+        if show[i] {
+            out.push(all[i].0.clone());
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < n && !show[i] {
+            i += 1;
+        }
+        if i - start == 1 {
+            out.push(all[start].0.clone());
+        } else {
+            let indent = match &all[start].0 {
+                Row::Line(l) => l.indent,
+                _ => 0,
+            };
+            out.push(Row::Elided(Elision { indent }));
+        }
+    }
+    out
+}
