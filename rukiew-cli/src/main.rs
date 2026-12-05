@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::PathBuf;
 
 use anyhow::Result;
@@ -35,6 +36,10 @@ fn main() -> Result<()> {
     };
 
     let review = rukiew::diff(&rukiew::git::repo_name(&args.repo)?, &old, &new);
-    print!("{}", rukiew::text::render(&review));
-    Ok(())
+    let mut stdout = std::io::stdout().lock();
+    match stdout.write_all(rukiew::text::render(&review).as_bytes()) {
+        // the reader went away, such as `rukiew | head`
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        result => Ok(result?),
+    }
 }
