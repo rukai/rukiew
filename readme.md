@@ -351,6 +351,8 @@ GitHub is accessed through the [GitHub CLI](https://cli.github.com) `gh`, so ruk
 Pages:
 
 * `/` lists the user's open PRs on all of GitHub, those created by the user and those requesting the user's review, followed by the registered repos.
+  * Repos registered to the same local clone are shown as one entry, named after the repo that is not a fork, as a clone often has remotes for both a repo and the user's fork of it.
+    When that does not decide, the repo at the `origin` remote is used, then the first remote alphabetically.
 * `/repo/<owner>/<name>` lists a registered repo's open PRs and its local branches.
 * `/repo/<owner>/<name>/pr/<number>` reviews a PR, diffing the merge base of the PR and its base branch against the PR's head, the same diff GitHub shows.
   * The PR's commits are fetched into the registered clone if they are not already there.
@@ -363,6 +365,7 @@ Reviewing needs a local clone, so rukiew must be told where each repo's clone is
 
 * `rukiew --register` registers the git repository it is run in as the local clone of every GitHub repo its remotes point at, so a fork with an `upstream` remote registers both.
   It fails if the directory is not in a git repository or has no remote pointing at GitHub.
+  Whether each repo is a fork is looked up on GitHub when it is registered.
 * A page about a repo that is not registered asks the user to run `rukiew --register` in its clone.
   The registered clone is checked to still exist and still have a remote pointing at the repo on every page load.
 * Registrations are kept in rukiew's state file, a JSON file shared by all of rukiew's persistent state, in the platform's state directory, such as `~/.local/state/rukiew/state.json` on Linux.

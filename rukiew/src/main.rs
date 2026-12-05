@@ -71,38 +71,68 @@ fn main() -> Result<()> {
 fn register(path: &Path) -> Result<()> {
     let root = rukiew_core::git::toplevel(path)
         .with_context(|| format!("{} is not in a git repository", path.display()))?;
-    let mut repos: Vec<String> = github::remotes(&root)?
-        .into_iter()
-        .map(|(_, repo)| repo)
-        .collect();
-    repos.sort_by_key(|r| r.to_lowercase());
-    repos.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
-    if repos.is_empty() {
+    // (remote, repo), one per repo: the origin remote if it is one of several pointing at the same repo
+    let mut remotes = github::remotes(&root)?;
+    remotes.sort_by_key(|(remote, repo)| (repo.to_lowercase(), remote != "origin", remote.clone()));
+    remotes.dedup_by(|a, b| a.1.eq_ignore_ascii_case(&b.1));
+    if remotes.is_empty() {
         bail!(
             "{} has no git remote pointing at a GitHub repo, add one with `git remote add`",
             root.display()
         );
     }
+    // which are forks decides which repo the clone is listed as, ask GitHub about all of them at once
+    let forks: Vec<Option<bool>> = std::thread::scope(|s| {
+        let lookups: Vec<_> = remotes
+            .iter()
+            .map(|(_, repo)| s.spawn(move || github::is_fork(repo)))
+            .collect();
+        lookups
+            .into_iter()
+            .zip(&remotes)
+            .map(|(lookup, (_, repo))| match lookup.join().unwrap() {
+                Ok(fork) => Some(fork),
+                Err(e) => {
+                    eprintln!("could not find out whether {repo} is a fork: {e:#}");
+                    None
+                }
+            })
+            .collect()
+    });
 
     let mut state = state::load()?;
-    for repo in repos {
+    for ((remote, repo), is_fork) in remotes.into_iter().zip(forks) {
         let previous = state
             .repo(&repo)
             .map(|(key, r)| (key.to_owned(), r.path.clone()));
         if let Some((key, _)) = &previous {
             state.repos.remove(key);
         }
-        state
-            .repos
-            .insert(repo.clone(), state::RepoState { path: root.clone() });
-        match previous {
-            Some((_, old)) if old != root => println!(
-                "registered {} as the local clone of {repo}, replacing {}",
+        let fork_note = if is_fork == Some(true) {
+            ", a fork"
+        } else {
+            ""
+        };
+        match &previous {
+            Some((_, old)) if *old != root => println!(
+                "registered {} as the local clone of {repo} (remote {remote}{fork_note}), replacing {}",
                 root.display(),
                 old.display()
             ),
-            _ => println!("registered {} as the local clone of {repo}", root.display()),
+            _ => println!(
+                "registered {} as the local clone of {repo} (remote {remote}{fork_note})",
+                root.display()
+            ),
         }
+        state.repos.insert(
+            repo,
+            state::RepoState {
+                path: root.clone(),
+                remote: Some(remote),
+                is_fork,
+                other: Default::default(),
+            },
+        );
     }
     state::save(&state)?;
     println!("saved to {}", state::path()?.display());

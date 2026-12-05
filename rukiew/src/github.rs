@@ -150,6 +150,17 @@ pub fn view(name_with_owner: &str, number: u64) -> Result<PullRequest> {
     ])
 }
 
+/// Whether a repo is a fork of another repo on GitHub.
+pub fn is_fork(name_with_owner: &str) -> Result<bool> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Repo {
+        is_fork: bool,
+    }
+    let repo: Repo = gh_json(&["repo", "view", name_with_owner, "--json", "isFork"])?;
+    Ok(repo.is_fork)
+}
+
 /// Make the commits of a pull request available in the local clone at `dir`, fetching them if needed.
 pub fn revisions(dir: &Path, name_with_owner: &str, pr: &PullRequest) -> Result<Revisions> {
     let remote = remote_for(dir, name_with_owner)?;

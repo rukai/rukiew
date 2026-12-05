@@ -306,16 +306,25 @@ fn home(state: &state::State) -> Page {
             r#"<p class="empty">No repos are registered yet. Run <code>rukiew --register</code> in a local clone of a GitHub repo.</p>"#,
         );
     }
-    for (full, repo) in &state.repos {
-        let href = match full.split_once('/').and_then(|(o, n)| RepoId::parse(o, n)) {
-            Some(id) => id.href(),
-            None => continue,
+    for clone in state.clones() {
+        let Some(repo) = clone
+            .primary
+            .split_once('/')
+            .and_then(|(o, n)| RepoId::parse(o, n))
+        else {
+            continue;
+        };
+        let also = if clone.others.is_empty() {
+            String::new()
+        } else {
+            format!(" · also {}", escape(&clone.others.join(", ")))
         };
         write!(
             main,
-            r#"<a class="pr" href="{href}"><div>{}</div><div class="note">{}</div></a>"#,
-            escape(full),
-            escape(&repo.path.display().to_string()),
+            r#"<a class="pr" href="{}"><div>{}</div><div class="note">{}{also}</div></a>"#,
+            repo.href(),
+            escape(clone.primary),
+            escape(&clone.path.display().to_string()),
         )
         .unwrap();
     }

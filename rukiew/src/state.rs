@@ -24,6 +24,24 @@ pub struct State {
 pub struct RepoState {
     /// The root of the local clone.
     pub path: PathBuf,
+    /// The name of the clone's git remote pointing at the repo, such as `origin`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
+    /// Whether the repo is a fork on GitHub, `None` if it could not be found out when registered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_fork: Option<bool>,
+    /// Fields this version does not know about, kept so saving does not drop them.
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
+}
+
+/// The registered repos of one local clone, see [`State::clones`].
+pub struct Clone<'a> {
+    pub path: &'a std::path::Path,
+    /// The `owner/name` the clone is shown as.
+    pub primary: &'a str,
+    /// The other repos registered to the same clone, such as forks.
+    pub others: Vec<&'a str>,
 }
 
 impl State {
@@ -34,6 +52,40 @@ impl State {
             .iter()
             .find(|(key, _)| key.eq_ignore_ascii_case(name_with_owner))
             .map(|(key, repo)| (key.as_str(), repo))
+    }
+
+    /// The registered repos grouped by their local clone, sorted by the primary repo.
+    ///
+    /// A clone usually has a remote for the repo and one for the user's fork of it, so the primary
+    /// repo is the one that is not a fork. When that does not decide, the one at the `origin` remote
+    /// is preferred, then the first remote alphabetically.
+    pub fn clones(&self) -> Vec<Clone<'_>> {
+        let mut groups: BTreeMap<&std::path::Path, Vec<(&str, &RepoState)>> = BTreeMap::new();
+        for (key, repo) in &self.repos {
+            groups
+                .entry(repo.path.as_path())
+                .or_default()
+                .push((key, repo));
+        }
+        let mut clones: Vec<Clone> = groups
+            .into_iter()
+            .map(|(path, mut repos)| {
+                let has_source = repos.iter().any(|(_, r)| r.is_fork == Some(false));
+                repos.sort_by_key(|(key, r)| {
+                    let fork = has_source && r.is_fork != Some(false);
+                    let origin = r.remote.as_deref() == Some("origin");
+                    let remote = r.remote.as_deref().unwrap_or(key);
+                    (fork, !origin, remote.to_owned())
+                });
+                Clone {
+                    path,
+                    primary: repos[0].0,
+                    others: repos[1..].iter().map(|(key, _)| *key).collect(),
+                }
+            })
+            .collect();
+        clones.sort_by_key(|c| c.primary.to_lowercase());
+        clones
     }
 }
 
@@ -73,6 +125,58 @@ pub fn save(state: &State) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn repo(path: &str, remote: &str, is_fork: Option<bool>) -> RepoState {
+        RepoState {
+            path: PathBuf::from(path),
+            remote: Some(remote.to_owned()),
+            is_fork,
+            other: Default::default(),
+        }
+    }
+
+    fn primaries(state: &State) -> Vec<(&str, Vec<&str>)> {
+        state
+            .clones()
+            .into_iter()
+            .map(|c| (c.primary, c.others))
+            .collect()
+    }
+
+    #[test]
+    fn clones_prefer_the_source_repo() {
+        let mut state = State::default();
+        // origin is the user's fork, upstream is the source
+        state
+            .repos
+            .insert("me/tool".into(), repo("/a", "origin", Some(true)));
+        state
+            .repos
+            .insert("org/tool".into(), repo("/a", "upstream", Some(false)));
+        // nothing known about forks: origin wins
+        state.repos.insert("x/lib".into(), repo("/b", "zz", None));
+        state
+            .repos
+            .insert("y/lib".into(), repo("/b", "origin", None));
+        // no origin: the first remote alphabetically
+        state.repos.insert("p/app".into(), repo("/c", "beta", None));
+        state
+            .repos
+            .insert("q/app".into(), repo("/c", "alpha", None));
+        // a fork alone in its clone is still shown
+        state
+            .repos
+            .insert("me/solo".into(), repo("/d", "origin", Some(true)));
+        assert_eq!(
+            primaries(&state),
+            [
+                ("me/solo", vec![]),
+                ("org/tool", vec!["me/tool"]),
+                ("q/app", vec!["p/app"]),
+                ("y/lib", vec!["x/lib"]),
+            ]
+        );
+    }
 
     #[test]
     fn unknown_fields_are_kept() {
