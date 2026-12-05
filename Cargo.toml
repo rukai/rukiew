@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["rukiew", "rukiew-cli"]
+members = ["rukiew", "rukiew-cli", "rukiew-gui"]
 
 [workspace.package]
 edition = "2024"

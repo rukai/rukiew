@@ -1,7 +1,7 @@
 //! A plain line based diff, for non-Rust files and files that fail to parse.
 
 use crate::lcs::{Tie, lcs};
-use crate::model::{Elision, Line, Row, Span, SpanKind};
+use crate::model::{Elision, Hidden, Line, Row, Span, SpanKind};
 
 const CONTEXT: usize = 3;
 
@@ -78,7 +78,10 @@ pub fn diff(old: &str, new: &str) -> Vec<Row> {
                 Row::Line(l) => l.indent,
                 _ => 0,
             };
-            out.push(Row::Elided(Elision { indent }));
+            out.push(Row::Elided(Elision {
+                indent,
+                hidden: Hidden::Rows(all[start..i].iter().map(|r| r.0.clone()).collect()),
+            }));
         }
     }
     out

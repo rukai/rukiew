@@ -166,7 +166,7 @@ impl Writer {
     fn rows(&mut self, rows: &[Row], base: usize) {
         for row in rows {
             match row {
-                Row::Line(line) => self.line(line, base),
+                Row::Line(line) | Row::Folded { line, .. } => self.line(line, base),
                 Row::Blank => self.out.push('\n'),
                 Row::Elided(e) => self.elision(e, base),
             }
@@ -241,6 +241,77 @@ impl Writer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The text of every line, with every `…` and joined line replaced by what it stands in for.
+    fn expanded(rows: &[Row], out: &mut Vec<String>) {
+        for row in rows {
+            match row {
+                Row::Line(l) => out.push(format!(
+                    "{}{}",
+                    " ".repeat(l.indent),
+                    l.spans.iter().map(|s| s.text.as_str()).collect::<String>()
+                )),
+                Row::Blank => out.push(String::new()),
+                Row::Elided(e) => match &e.hidden {
+                    Hidden::Rows(rows) => expanded(rows, out),
+                    Hidden::Items(items) => {
+                        for item in items {
+                            let ItemBody::Rows(rows) = &item.body else {
+                                panic!("hidden items are compacted to rows")
+                            };
+                            expanded(rows, out);
+                        }
+                    }
+                },
+                Row::Folded { rows, .. } => expanded(rows, out),
+            }
+        }
+    }
+
+    #[test]
+    fn elisions_hold_what_they_hide() {
+        let body: String = (0..20).map(|i| format!("    let x{i} = {i};\n")).collect();
+        let old_fn = format!("fn a() {{\n{body}    let y = 1;\n{body}}}\n");
+        let new_fn = old_fn.replace("let y = 1;", "let y = 2;");
+        let other = "fn b() {\n    one();\n    two();\n    three();\n}\n";
+        let old: Revision = [("lib.rs", format!("{old_fn}\n{other}"))]
+            .into_iter()
+            .collect();
+        let new: Revision = [("lib.rs", format!("{new_fn}\n{other}"))]
+            .into_iter()
+            .collect();
+        let review = diff("example", &old, &new);
+        let FileContent::Rust(module) = &review.files[0].content else {
+            panic!("expected a rust file")
+        };
+        let ScopeEntry::Item(item) = &module.scope.entries[0] else {
+            panic!("expected an item")
+        };
+        let ItemBody::Rows(rows) = &item.body else {
+            panic!("expected rows")
+        };
+        assert!(rows.iter().any(|r| matches!(r, Row::Elided(_))));
+        let mut lines = Vec::new();
+        expanded(rows, &mut lines);
+        // the changed statement is shown as a removed row followed by an added row
+        let expected: Vec<String> = new_fn
+            .replace("let y = 2;", "let y = 1;\n    let y = 2;")
+            .lines()
+            .map(String::from)
+            .collect();
+        assert_eq!(lines, expected);
+
+        // the unchanged fn b is behind the `…` at the end of the module, with its body behind another
+        let trailing = module.scope.trailing.as_ref().unwrap();
+        let Hidden::Items(items) = &trailing.hidden else {
+            panic!("expected hidden items")
+        };
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].name.as_deref(), Some("fn b"));
+        let mut lines = Vec::new();
+        expanded(&[Row::Elided(trailing.clone())], &mut lines);
+        assert_eq!(lines, other.lines().collect::<Vec<_>>());
+    }
 
     fn strip_ansi(s: &str) -> String {
         let mut out = String::new();

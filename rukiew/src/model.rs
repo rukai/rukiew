@@ -192,13 +192,33 @@ pub enum Row {
     Line(Line),
     Blank,
     Elided(Elision),
+    /// An opening line joined with its closing line by a `…`, such as `List { … },`.
+    Folded {
+        /// The joined line, as it is displayed.
+        line: Line,
+        /// The rows the joined line stands in for, from the opening line to the closing line.
+        rows: Vec<Row>,
+    },
 }
 
 /// A `…` standing in for elided lines, fields, variants or items.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Elision {
     /// Indentation in columns, see [`Line::indent`].
     pub indent: usize,
+    /// What the `…` stands in for, so a GUI can expand it.
+    /// The textual output never shows it.
+    pub hidden: Hidden,
+}
+
+/// The contents of an [`Elision`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Hidden {
+    /// Elided rows, in place of the `…`.
+    Rows(Vec<Row>),
+    /// Unchanged items of a scope or ordered list that are not shown.
+    /// Each item is shown compacted, with the contents of its body behind a nested `…`.
+    Items(Vec<ItemDiff>),
 }
 
 /// A single line of code, shown in the new layout.

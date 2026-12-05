@@ -2,12 +2,15 @@
 
 A local application for reviewing PRs in a high level structural format.
 Rukiew still presents code to you but does away with line numbers to provide a diff that focuses on the semantic change without plain text formatting getting in the way.
-Well, thats the plan anyway, currently nothing exists.
+Well, thats the plan anyway, currently it only has a basic CLI
 
 ## Installation
 
 ```shell
-cargo install --git https://github.com/rukai/rukiew
+# the web GUI, run `rukiew-gui` in a repository to open the review in your browser
+cargo install --git https://github.com/rukai/rukiew rukiew-gui
+# the CLI, run `rukiew` in a repository to print the review
+cargo install --git https://github.com/rukai/rukiew rukiew-cli
 ```
 
 ## Goals

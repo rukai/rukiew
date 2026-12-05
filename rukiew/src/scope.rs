@@ -397,11 +397,14 @@ impl<'a> World<'a> {
                     .push(ScopeEntry::Item(self.render_context(item_of(entry))));
             }
         }
-        let hidden = entries
-            .iter()
-            .enumerate()
-            .any(|(i, e)| e.new.is_some() && !displayed.contains(&i) && e.status != Status::Hidden);
-        if hidden {
+        let mut hidden: Vec<usize> = (0..entries.len())
+            .filter(|i| {
+                let e = &entries[*i];
+                e.new.is_some() && !displayed.contains(i) && e.status != Status::Hidden
+            })
+            .collect();
+        hidden.sort_by_key(|&i| entries[i].new);
+        if !hidden.is_empty() {
             let indent = plan
                 .new
                 .iter()
@@ -409,7 +412,15 @@ impl<'a> World<'a> {
                 .map(|it| it.src.tokens[it.range.start].col)
                 .next()
                 .unwrap_or(0);
-            out.trailing = Some(Elision { indent });
+            out.trailing = Some(Elision {
+                indent,
+                hidden: Hidden::Items(
+                    hidden
+                        .iter()
+                        .map(|&i| render_compact(item_of(&entries[i])))
+                        .collect(),
+                ),
+            });
         }
         if plan.inner.iter().any(|e| shown(&e.status)) {
             let order: Vec<usize> = (0..plan.inner.len()).collect();
@@ -538,6 +549,12 @@ impl<'a> World<'a> {
                 let it = item(units[run[0]]);
                 out.push(GroupEntry::Elided(Elision {
                     indent: it.src.tokens[it.range.start].col,
+                    hidden: Hidden::Items(
+                        run.iter()
+                            .filter(|&&u| units[u].new.is_some())
+                            .map(|&u| this.render_context(item(units[u])))
+                            .collect(),
+                    ),
                 }));
             } else {
                 for &u in run.iter() {
@@ -599,17 +616,10 @@ impl<'a> World<'a> {
                 ItemChange::Removed,
                 ItemBody::Rows(whole_rows(it.src, it.range.clone(), SpanKind::Removed, 0)),
             ),
-            Status::MovedIn(from) => {
-                let rows = infos_for_new(it.src, it.range.clone(), SpanKind::Unchanged);
-                let rows = match elide::build(it.src, it.elem, None) {
-                    Some(root) => elide::compact(rows, &root),
-                    None => rows.into_iter().map(|r| r.row).collect(),
-                };
-                (
-                    ItemChange::Moved { from: from.clone() },
-                    ItemBody::Rows(rows),
-                )
-            }
+            Status::MovedIn(from) => (
+                ItemChange::Moved { from: from.clone() },
+                render_compact(it).body,
+            ),
             _ => {
                 let o = &plan.old[e.old.unwrap()];
                 let n = &plan.new[e.new.unwrap()];
@@ -718,6 +728,21 @@ impl<'a> World<'a> {
             None => rows.into_iter().map(|r| r.row).collect(),
         };
         ItemBody::Rows(rows)
+    }
+}
+
+/// An unchanged item with the contents of its body behind a `…`.
+fn render_compact(it: &Item) -> ItemDiff {
+    let rows = infos_for_new(it.src, it.range.clone(), SpanKind::Unchanged);
+    let rows = match elide::build(it.src, it.elem, None) {
+        Some(root) => elide::compact(rows, &root),
+        None => rows.into_iter().map(|r| r.row).collect(),
+    };
+    ItemDiff {
+        kind: it.kind,
+        name: it.name.clone(),
+        change: ItemChange::Context,
+        body: ItemBody::Rows(rows),
     }
 }
 

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use crate::lexer::Source;
-use crate::model::{Elision, Line, Row, SpanKind};
+use crate::model::{Elision, Hidden, Line, Row, SpanKind};
 use crate::render::RowInfo;
 use crate::syntax::{Atom, Elem, GDelim, Group, first_tok_elem, is_comment, last_tok_elem};
 
@@ -495,20 +495,48 @@ fn assemble(rows: Vec<RowInfo>, c: &Ctx) -> Vec<Row> {
         .filter_map(|r| Some((r.line?, r.row.clone())))
         .collect();
     let mut out = Vec::new();
+    // set while hidden rows belong to the `…` at the end of `out`
+    let mut collecting = false;
+    // a joined line being built: its closing line, the joined line and the rows it stands in for
+    let mut fold: Option<(usize, Line, Vec<Row>)> = None;
     for r in rows {
-        match r.line {
-            None => out.push(r.row),
-            Some(l) => {
-                if let (Some((close, sep)), Row::Line(open)) = (c.joined.get(&l), &r.row)
-                    && let Some(Row::Line(close)) = lines.get(close)
-                {
-                    out.push(Row::Line(join(open, sep, close)));
-                } else if c.show.contains(&l) {
-                    out.push(r.row);
-                } else if let Some(&indent) = c.ellipsis.get(&l) {
-                    out.push(Row::Elided(Elision { indent }));
-                }
+        let Some(l) = r.line else {
+            collecting = false;
+            out.push(r.row);
+            continue;
+        };
+        if let Some((close, _, hidden)) = &mut fold
+            && l <= *close
+        {
+            let done = l == *close;
+            hidden.push(r.row);
+            if done {
+                let (_, line, rows) = fold.take().unwrap();
+                out.push(Row::Folded { line, rows });
             }
+            continue;
+        }
+        if let (Some((close, sep)), Row::Line(open)) = (c.joined.get(&l), &r.row)
+            && let Some(Row::Line(close_line)) = lines.get(close)
+        {
+            collecting = false;
+            fold = Some((*close, join(open, sep, close_line), vec![r.row]));
+        } else if c.show.contains(&l) {
+            collecting = false;
+            out.push(r.row);
+        } else if let Some(&indent) = c.ellipsis.get(&l) {
+            collecting = true;
+            out.push(Row::Elided(Elision {
+                indent,
+                hidden: Hidden::Rows(vec![r.row]),
+            }));
+        } else if collecting
+            && let Some(Row::Elided(Elision {
+                hidden: Hidden::Rows(hidden),
+                ..
+            })) = out.last_mut()
+        {
+            hidden.push(r.row);
         }
     }
     out
