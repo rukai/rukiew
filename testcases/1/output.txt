@@ -6,20 +6,18 @@
  }
 
  impl Person {
-    >>> inline diff is the default, but whenever a scope contains both removals and additions it is displayed side-by-side
--   fn greet(&self) -> String {                   |+ fn greet(&self{+, other: &str+}) -> String {
--      format!("{} says hi", self.name)           |+    format!("{} says hi{+ to {other}+}", self.name)
--   }                                             |+ }
+~    fn greet(&self{+, other: &str+}) -> String {
+~        format!("{} says hi{+ to {other}+}", self.name)
+     }
 
      >>> diffed functions come first even if there are other methods before it in the file.
-     >>> we return to inline diff because this outer scope contains only additions.
 +    fn describe(&self) -> String {
-+       let name = &self.name;
-+       let age = &self.age;
-+       format!("{name} is {age} years old")
-+   }
++        let name = &self.name;
++        let age = &self.age;
++        format!("{name} is {age} years old")
++    }
 
-    >>> ellipsis indicates there are other methods with no changes
-    >>> it always comes last even if the excluded methods came before the diffed methods
-    …
+     >>> ellipsis indicates there are other methods with no changes
+     >>> it always comes last even if the excluded methods came before the diffed methods
+     …
  }

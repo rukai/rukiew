@@ -21,7 +21,7 @@ Well, thats the plan anyway, currently nothing exists.
   * chunk display
     * Basic look of syntax should be like github - syntax highlighting + background color indicates added/removed
     * no line numbers, it would get in the way of the structural diffing
-    * generally use side-by-side diffs, but if no removals then simplify to an inline diff
+    * a single column diff, laid out as described in [Diff rules](#diff-rules)
 * Structural support for rust but basic diff support for all other files
 * syntax highlighting for sh, cpp, c, ts, js, html, css, md, rb, yaml, json, toml, lock, .gitignore
 * if an error is encountered when processing a file, display a big error followed by a non-chunked version of the file
@@ -39,6 +39,22 @@ Well, thats the plan anyway, currently nothing exists.
 --- reviewed ---
 Cargo.lock
 ```
+
+## Diff rules
+
+* Code is always shown in the layout of the new version, the old version's line placement is never shown.
+  * Removed code is placed where the new layout would have put it.
+    If its siblings in the new layout are each on their own row, it gets its own row, otherwise it goes inline next to its neighbour.
+  * A removed node that spans multiple lines has no new layout to follow, so it keeps its old layout, re-indented to fit its new position.
+  * If a statement is so heavily changed that only its frame is unchanged (e.g. `let x =` and `;`) it is shown as the whole old statement removed followed by the whole new statement added.
+    The exact threshold is not decided yet, this is the initial rule.
+* Formatting only tokens are disregarded when checking for differences.
+  These are whitespace, newlines and tokens that rustfmt adds or removes when reformatting, such as trailing commas when a list is split over multiple lines.
+* List separators never create noise in the diff.
+  A separator is counted as part of the element added or removed next to it, so it is never marked on its own.
+  * When a removed element is given its own row in a vertical list, it is shown with a trailing separator to match its siblings.
+    A removed element that is placed inline never gets a trailing separator, we must never produce something like `fn foo(blah: i32,)`.
+* Removed rows always come before added rows.
 
 ## Stages
 
@@ -63,6 +79,10 @@ It definitely needs to have web level support for copying text.
 Do we need an LSP for the MVP or MaximumVP
 
 Chunks will look largely like they do in the CLI, one big difference is they can be dynamically expanded.
+
+Instead of toggling between side-by-side and inline diffs, the GUI provides a toggle to show or hide removed code.
+Hiding removed code leaves only the new version with its additions highlighted, which gives most of the value of a side-by-side view without the complexity.
+This is handled entirely by the GUI and is not represented in the test cases.
 All ellipsis in the textual diff will include expanding buttons in the GUI.
 
 ```text
@@ -120,7 +140,13 @@ The `output.txt` contains the exact output of the CLI with the old and new files
 The inputs and outputs can contain test comments which look like `>>> some extra context`.
 The actual engine never outputs `>>>` style comments, its used purely in the test cases to give extra context.
 
-Within a line that mixes changed and unchanged code, the exact removed and added spans are marked in the style of `git diff --word-diff`:
-`[-removed-]` and `{+added+}`. In side-by-side diffs removals are marked on the left and additions on the right.
+Each line of output starts with a single character prefix:
+
+* ` ` an unchanged line
+* `+` an entirely added line
+* `-` an entirely removed line
+* `~` a line that mixes unchanged code with added and/or removed code
+
+Within a `~` line, the exact removed and added spans are marked in the style of `git diff --word-diff`: `[-removed-]` and `{+added+}`.
 Lines that are entirely added or removed are not marked, the `+`/`-` prefix is enough.
 In the GUI these spans are shown with a red/green background instead.

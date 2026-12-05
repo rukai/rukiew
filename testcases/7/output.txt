@@ -1,20 +1,19 @@
 ===lib.rs
  pub fn summarize(items: &[Item], min: u64, max: u64) -> String {
-     >>> the left side shows the old tokens re-flowed into the new layout,
-     >>> so both sides line up and the old line placement is never shown
--    let total: u64 = items                                               |+ let total: u64 = items
--        .iter()                                                          |+     .iter()
-                                                                          |+     .filter(|item| item.in_stock)
--        .map(|item| item.[-price-])                                      |+     .map(|item| item.{+discounted_price+})
--        .sum();                                                          |+     .sum();
+     >>> the old statement was on one line, it is shown in the new layout and the old line placement is never shown
+     let total: u64 = items
+         .iter()
++        .filter(|item| item.in_stock)
+~        .map(|item| item.[-price-]{+discounted_price+})
+         .sum();
      >>> a removed call gets the row the new layout would have given it
--    let names: Vec<&str> = items                                         |+ let names: Vec<&str> = items
--        .iter()                                                          |+     .iter()
--        .filter(|item| item.in_stock)                                    |
-                                                                          |+     .skip(1)
--        .map(|item| item.name.as_str())                                  |+     .map(|item| item.name.as_str())
--        .collect();                                                      |+     .collect();
-     >>> this was three lines in the old version, the left side puts it on one line to match the new layout
--    let in_range = total > min && total < max[- && !names.is_empty()-];  |+ let in_range = total > min && total < max;
+     let names: Vec<&str> = items
+         .iter()
+-        .filter(|item| item.in_stock)
++        .skip(1)
+         .map(|item| item.name.as_str())
+         .collect();
+     >>> this was three lines in the old version, it is shown on one line to match the new layout
+~    let in_range = total > min && total < max[- && !names.is_empty()-];
      …
  }
