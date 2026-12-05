@@ -112,6 +112,35 @@ fn revisions_and_working_tree() {
 }
 
 #[test]
+fn branches() {
+    let repo = TempRepo::new("branches");
+    repo.write("a.rs", "\n");
+    repo.commit("first");
+    repo.git(&["branch", "feature/foo"]);
+    repo.git(&["checkout", "-q", "-b", "other"]);
+    repo.write("b.rs", "\n");
+    repo.commit("second");
+
+    let mut branches = git::branches(repo.path()).unwrap();
+    branches.sort_by(|a, b| a.name.cmp(&b.name));
+    let summary: Vec<(&str, bool, &str)> = branches
+        .iter()
+        .map(|b| (b.name.as_str(), b.checked_out, b.subject.as_str()))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("feature/foo", false, "first"),
+            ("main", false, "first"),
+            ("other", true, "second"),
+        ]
+    );
+    let main = git::load_revision(repo.path(), "main").unwrap();
+    let base = git::default_base_of(repo.path(), "refs/heads/other").unwrap();
+    assert_eq!(git::load_revision(repo.path(), &base).unwrap(), main);
+}
+
+#[test]
 fn default_base_falls_back_to_master() {
     let repo = TempRepo::new("master");
     repo.git(&["checkout", "-q", "-b", "master"]);

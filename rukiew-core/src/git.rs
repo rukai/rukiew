@@ -40,7 +40,8 @@ fn run_line(repo: &Path, args: &[&str]) -> Result<String, GitError> {
     Ok(String::from_utf8_lossy(&out).trim().to_owned())
 }
 
-fn toplevel(repo: &Path) -> Result<PathBuf, GitError> {
+/// The root directory of the repository containing `repo`.
+pub fn toplevel(repo: &Path) -> Result<PathBuf, GitError> {
     Ok(PathBuf::from(run_line(
         repo,
         &["rev-parse", "--show-toplevel"],
@@ -64,6 +65,12 @@ pub fn repo_name(repo: &Path) -> Result<String, GitError> {
 /// The revision to diff the current branch against:
 /// the merge base of `HEAD` with `main`, or with `master` if there is no `main`.
 pub fn default_base(repo: &Path) -> Result<String, GitError> {
+    default_base_of(repo, "HEAD")
+}
+
+/// The revision to diff `rev` against:
+/// the merge base of `rev` with `main`, or with `master` if there is no `main`.
+pub fn default_base_of(repo: &Path, rev: &str) -> Result<String, GitError> {
     // fails with git's own error when `repo` is not a repository
     toplevel(repo)?;
     for branch in ["main", "master"] {
@@ -75,10 +82,50 @@ pub fn default_base(repo: &Path) -> Result<String, GitError> {
             .status()?
             .success();
         if exists {
-            return run_line(repo, &["merge-base", "HEAD", &refname]);
+            return run_line(repo, &["merge-base", rev, &refname]);
         }
     }
     Err(GitError::NoDefaultBase)
+}
+
+/// A local branch, see [`branches`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Branch {
+    /// The name without `refs/heads/`, such as `main` or `feature/foo`.
+    pub name: String,
+    /// Checked out in the repository's working tree.
+    pub checked_out: bool,
+    /// The date of the last commit, such as `2024-05-01`.
+    pub date: String,
+    /// The subject of the last commit.
+    pub subject: String,
+}
+
+/// The local branches, most recently committed to first.
+pub fn branches(repo: &Path) -> Result<Vec<Branch>, GitError> {
+    let out = run(
+        repo,
+        &[
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(HEAD)%00%(refname)%00%(committerdate:short)%00%(subject)",
+            "refs/heads",
+        ],
+    )?;
+    Ok(String::from_utf8_lossy(&out)
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split('\0');
+            let head = fields.next()?;
+            let name = fields.next()?.strip_prefix("refs/heads/")?;
+            Some(Branch {
+                name: name.to_owned(),
+                checked_out: head == "*",
+                date: fields.next().unwrap_or_default().to_owned(),
+                subject: fields.next().unwrap_or_default().to_owned(),
+            })
+        })
+        .collect())
 }
 
 /// Load every file tracked at `rev`, such as `HEAD`, a branch name or a commit hash.

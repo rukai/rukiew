@@ -1,0 +1,520 @@
+//! The pages served by rukiew:
+//!
+//! * `/`: the user's open pull requests on all of GitHub, and the registered repos.
+//! * `/repo/<owner>/<name>`: a registered repo's open pull requests and local branches.
+//! * `/repo/<owner>/<name>/pr/<number>`: the review of a pull request.
+//! * `/repo/<owner>/<name>/branch/<branch>`: the review of a local branch against main/master.
+//!
+//! A page about a repo that is not registered asks the user to run `rukiew --register` in its clone.
+//! Every page is recomputed on load, so refreshing picks up new changes.
+
+use std::fmt::Write;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Result, bail};
+
+use crate::html::escape;
+use crate::{github, html, state};
+
+const STYLE: &str = include_str!("style.css");
+const SCRIPT: &str = include_str!("app.js");
+
+/// A GitHub repo, as `owner/name`.
+#[derive(Clone)]
+struct RepoId {
+    owner: String,
+    name: String,
+}
+
+impl RepoId {
+    fn parse(owner: &str, name: &str) -> Option<RepoId> {
+        // also keeps the names safe to pass to gh
+        let valid = |s: &str| {
+            !s.is_empty()
+                && !s.starts_with('.')
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        };
+        (valid(owner) && valid(name)).then(|| RepoId {
+            owner: owner.to_owned(),
+            name: name.to_owned(),
+        })
+    }
+
+    fn full(&self) -> String {
+        format!("{}/{}", self.owner, self.name)
+    }
+
+    fn href(&self) -> String {
+        format!("/repo/{}/{}", self.owner, self.name)
+    }
+}
+
+enum View {
+    Home,
+    Repo(RepoId),
+    PullRequest(RepoId, u64),
+    Branch(RepoId, String),
+}
+
+fn route(url: &str) -> Option<View> {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    let path = path.trim_matches('/');
+    if path.is_empty() {
+        return Some(View::Home);
+    }
+    let mut parts = path.splitn(5, '/');
+    if parts.next()? != "repo" {
+        return None;
+    }
+    let repo = RepoId::parse(parts.next()?, parts.next()?)?;
+    match (parts.next(), parts.next()) {
+        (None, _) => Some(View::Repo(repo)),
+        (Some("pr"), Some(number)) => Some(View::PullRequest(repo, number.parse().ok()?)),
+        (Some("branch"), Some(branch)) => Some(View::Branch(repo, percent_decode(branch)?)),
+        _ => None,
+    }
+}
+
+/// A page's response: its status code and html.
+pub fn respond(url: &str) -> (u16, String) {
+    let Some(view) = route(url) else {
+        let page = Page::new("not found", None);
+        return (
+            404,
+            page.with_main(r#"<p class="empty">Page not found.</p>"#),
+        );
+    };
+    let repo = match &view {
+        View::Home => None,
+        View::Repo(r) | View::PullRequest(r, _) | View::Branch(r, _) => Some(r.clone()),
+    };
+    match render(&view) {
+        Ok(page) => (200, page.html()),
+        Err(e) => {
+            let page = Page::new("rukiew failed", repo.as_ref());
+            let main = format!(
+                r#"<div class="failure">rukiew failed: {}</div>"#,
+                escape(&format!("{e:#}"))
+            );
+            (500, page.with_main(&main))
+        }
+    }
+}
+
+/// The parts of a page, put together by [`Page::html`].
+struct Page {
+    /// Plain text for the browser tab.
+    title: String,
+    /// The repo the page is about, linked next to Home.
+    repo: Option<RepoId>,
+    /// Whether the page is the repo's own page, rather than a review within it.
+    repo_active: bool,
+    /// What is being shown, at the top of the left pane.
+    heading: String,
+    /// `<li>` nodes of the left pane's tree.
+    tree: String,
+    main: String,
+    css: String,
+}
+
+impl Page {
+    fn new(title: &str, repo: Option<&RepoId>) -> Page {
+        Page {
+            title: title.to_owned(),
+            repo: repo.cloned(),
+            repo_active: false,
+            heading: String::new(),
+            tree: String::new(),
+            main: String::new(),
+            css: String::new(),
+        }
+    }
+
+    fn with_main(mut self, main: &str) -> String {
+        self.main = main.to_owned();
+        self.html()
+    }
+
+    fn html(&self) -> String {
+        let home_class = if self.repo.is_none() { "active" } else { "" };
+        let mut tabs = format!(r#"<a href="/" class="{home_class}">Home</a>"#);
+        if let Some(repo) = &self.repo {
+            let class = if self.repo_active { "active" } else { "" };
+            write!(
+                tabs,
+                r#"<a href="{}" class="{class}" title="{}">{}</a>"#,
+                repo.href(),
+                escape(&repo.full()),
+                escape(&repo.name),
+            )
+            .unwrap();
+        }
+        let heading = if self.heading.is_empty() {
+            String::new()
+        } else {
+            format!(r#"<div class="title">{}</div>"#, self.heading)
+        };
+        format!(
+            r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{title} - rukiew</title>
+<style>
+{STYLE}
+{css}</style>
+</head>
+<body>
+<nav id="tree">
+<div class="tabs">{tabs}</div>
+{heading}
+<ul>{tree}</ul>
+</nav>
+<main id="review">{main}</main>
+<script>
+{SCRIPT}</script>
+</body>
+</html>
+"#,
+            title = escape(&self.title),
+            css = self.css,
+            tree = self.tree,
+            main = self.main,
+        )
+    }
+}
+
+fn render(view: &View) -> Result<Page> {
+    let state = state::load()?;
+    match view {
+        View::Home => Ok(home(&state)),
+        View::Repo(repo) => {
+            let Some(dir) = clone_of(&state, repo)? else {
+                return Ok(register_page(repo));
+            };
+            repo_page(repo, &dir)
+        }
+        View::PullRequest(repo, number) => {
+            let Some(dir) = clone_of(&state, repo)? else {
+                return Ok(register_page(repo));
+            };
+            let pr = github::view(&repo.full(), *number)?;
+            let revisions = github::revisions(&dir, &repo.full(), &pr)?;
+            let old = rukiew_core::git::load_revision(&dir, &revisions.base)?;
+            let new = rukiew_core::git::load_revision(&dir, &revisions.head)?;
+            let heading = format!(
+                r#"<b>#{}</b> {} <a class="gh" href="{}" target="_blank" rel="noopener">GitHub ↗</a><div class="note">{} → {} by {}</div>"#,
+                pr.number,
+                escape(&pr.title),
+                escape(&pr.url),
+                escape(&pr.base_ref_name),
+                escape(&pr.head_ref_name),
+                escape(&pr.author.login),
+            );
+            let title = format!("#{} {}", pr.number, pr.title);
+            Ok(review_page(repo, &dir, title, heading, &old, &new))
+        }
+        View::Branch(repo, name) => {
+            let Some(dir) = clone_of(&state, repo)? else {
+                return Ok(register_page(repo));
+            };
+            // only existing branches are passed to git
+            let branches = rukiew_core::git::branches(&dir)?;
+            let Some(branch) = branches.iter().find(|b| &b.name == name) else {
+                bail!("there is no local branch named {name} in {}", dir.display());
+            };
+            let refname = format!("refs/heads/{}", branch.name);
+            let base = rukiew_core::git::default_base_of(&dir, &refname)?;
+            let old = rukiew_core::git::load_revision(&dir, &base)?;
+            // the checked out branch includes uncommitted changes
+            let (new, against) = if branch.checked_out {
+                (
+                    rukiew_core::git::load_working_tree(&dir)?,
+                    " (working tree)",
+                )
+            } else {
+                (rukiew_core::git::load_revision(&dir, &refname)?, "")
+            };
+            let heading = format!(
+                r#"<b>{}</b><div class="note">merge base {} → {}{against}</div>"#,
+                escape(&branch.name),
+                escape(base.get(..10).unwrap_or(&base)),
+                escape(&branch.name),
+            );
+            Ok(review_page(
+                repo,
+                &dir,
+                branch.name.clone(),
+                heading,
+                &old,
+                &new,
+            ))
+        }
+    }
+}
+
+/// The local clone of a registered repo, `None` if the repo is not registered.
+/// Fails if the registered clone no longer has a remote pointing at the repo.
+fn clone_of(state: &state::State, repo: &RepoId) -> Result<Option<PathBuf>> {
+    let Some((_, registered)) = state.repo(&repo.full()) else {
+        return Ok(None);
+    };
+    if !registered.path.is_dir() {
+        bail!(
+            "the registered clone of {} at {} no longer exists, run `rukiew --register` in its new location",
+            repo.full(),
+            registered.path.display()
+        );
+    }
+    github::remote_for(&registered.path, &repo.full())?;
+    Ok(Some(registered.path.clone()))
+}
+
+fn register_page(repo: &RepoId) -> Page {
+    let mut page = Page::new(&repo.full(), Some(repo));
+    page.repo_active = true;
+    page.main = format!(
+        r#"<section class="prs"><h2>{full} is not registered</h2><p>rukiew does not know where your local clone of <a href="https://github.com/{full}">{full}</a> is.
+Run this in the clone, then refresh this page:</p><pre class="command">rukiew --register</pre>
+<p class="note">If you have no clone yet: <code>git clone https://github.com/{full}.git</code></p></section>"#,
+        full = escape(&repo.full()),
+    );
+    page
+}
+
+fn home(state: &state::State) -> Page {
+    let mut page = Page::new("Home", None);
+    let mut main = String::new();
+    // the registered repos are still useful when GitHub can not be reached
+    match github::mine() {
+        Ok(mine) => {
+            pr_section(&mut main, "Created by you", &mine.authored, state);
+            pr_section(&mut main, "Review requested", &mine.review_requested, state);
+        }
+        Err(e) => write!(
+            main,
+            r#"<section class="prs"><h2>Pull requests</h2><div class="failure">{}</div></section>"#,
+            escape(&format!("{e:#}"))
+        )
+        .unwrap(),
+    }
+
+    main.push_str(r#"<section class="prs"><h2>Repos</h2>"#);
+    if state.repos.is_empty() {
+        main.push_str(
+            r#"<p class="empty">No repos are registered yet. Run <code>rukiew --register</code> in a local clone of a GitHub repo.</p>"#,
+        );
+    }
+    for (full, repo) in &state.repos {
+        let href = match full.split_once('/').and_then(|(o, n)| RepoId::parse(o, n)) {
+            Some(id) => id.href(),
+            None => continue,
+        };
+        write!(
+            main,
+            r#"<a class="pr" href="{href}"><div>{}</div><div class="note">{}</div></a>"#,
+            escape(full),
+            escape(&repo.path.display().to_string()),
+        )
+        .unwrap();
+    }
+    main.push_str("</section>");
+    page.main = main;
+    page
+}
+
+/// A list of pull requests found by searching all of GitHub.
+fn pr_section(out: &mut String, title: &str, prs: &[github::PullRequest], state: &state::State) {
+    write!(out, r#"<section class="prs"><h2>{title}</h2>"#).unwrap();
+    if prs.is_empty() {
+        out.push_str(r#"<p class="empty">None.</p>"#);
+    }
+    for pr in prs {
+        let Some(full) = pr.repository.as_ref().map(|r| &r.name_with_owner) else {
+            continue;
+        };
+        let Some(repo) = full.split_once('/').and_then(|(o, n)| RepoId::parse(o, n)) else {
+            continue;
+        };
+        let registered = if state.repo(full).is_some() {
+            ""
+        } else {
+            " · not registered"
+        };
+        let details = format!("{} · {}{registered}", escape(&pr.author.login), updated(pr));
+        pr_link(out, &repo, pr, &escape(full), &details);
+    }
+    out.push_str("</section>");
+}
+
+fn pr_link(out: &mut String, repo: &RepoId, pr: &github::PullRequest, prefix: &str, details: &str) {
+    let draft = if pr.is_draft {
+        r#" <span class="draft">draft</span>"#
+    } else {
+        ""
+    };
+    write!(
+        out,
+        r#"<a class="pr" href="{}/pr/{number}"><div><span class="num">{prefix}#{number}</span> {title}{draft}</div><div class="note">{details}</div></a>"#,
+        repo.href(),
+        number = pr.number,
+        title = escape(&pr.title),
+    )
+    .unwrap();
+}
+
+/// When a pull request was last updated, `2024-05-01T12:00:00Z` shown as `updated 2024-05-01`.
+fn updated(pr: &github::PullRequest) -> String {
+    format!(
+        "updated {}",
+        escape(pr.updated_at.get(..10).unwrap_or(&pr.updated_at))
+    )
+}
+
+fn repo_page(repo: &RepoId, dir: &Path) -> Result<Page> {
+    let mut page = Page::new(&repo.full(), Some(repo));
+    page.repo_active = true;
+    page.heading = format!(
+        r#"<b>{}</b><div class="note">{}</div>"#,
+        escape(&repo.full()),
+        escape(&dir.display().to_string())
+    );
+    let mut main = String::new();
+
+    main.push_str(r#"<section class="prs"><h2>Pull requests</h2>"#);
+    match github::list(&repo.full()) {
+        Ok(prs) if prs.is_empty() => main.push_str(r#"<p class="empty">None open.</p>"#),
+        Ok(prs) => {
+            for pr in &prs {
+                let details = format!(
+                    "{} · {} → {} · {}",
+                    escape(&pr.author.login),
+                    escape(&pr.head_ref_name),
+                    escape(&pr.base_ref_name),
+                    updated(pr),
+                );
+                pr_link(&mut main, repo, pr, "", &details);
+            }
+        }
+        // the local branches are still useful when GitHub can not be reached
+        Err(e) => write!(
+            main,
+            r#"<div class="failure">{}</div>"#,
+            escape(&format!("{e:#}"))
+        )
+        .unwrap(),
+    }
+    main.push_str("</section>");
+
+    main.push_str(r#"<section class="prs"><h2>Branches</h2>"#);
+    let branches = rukiew_core::git::branches(dir)?;
+    if branches.is_empty() {
+        main.push_str(r#"<p class="empty">No local branches.</p>"#);
+    }
+    for branch in &branches {
+        let checked_out = if branch.checked_out {
+            r#" <span class="draft">checked out</span>"#
+        } else {
+            ""
+        };
+        write!(
+            main,
+            r#"<a class="pr" href="{}/branch/{}"><div>{}{checked_out}</div><div class="note">{} · {}</div></a>"#,
+            repo.href(),
+            percent_encode(&branch.name),
+            escape(&branch.name),
+            escape(&branch.date),
+            escape(&branch.subject),
+        )
+        .unwrap();
+    }
+    main.push_str("</section>");
+    page.main = main;
+    Ok(page)
+}
+
+fn review_page(
+    repo: &RepoId,
+    dir: &Path,
+    title: String,
+    heading: String,
+    old: &rukiew_core::Revision,
+    new: &rukiew_core::Revision,
+) -> Page {
+    // crate roots without a better name are named after the clone's directory, as in the CLI
+    let dir_name = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| repo.name.clone());
+    let review = rukiew_core::diff(&dir_name, old, new);
+    let rendered = html::render(&review);
+    let mut page = Page::new(&title, Some(repo));
+    page.heading = heading;
+    page.tree = rendered.tree;
+    page.css = rendered.css;
+    page.main = if review.files.is_empty() {
+        r#"<p class="empty">No changes.</p>"#.to_owned()
+    } else {
+        rendered.main
+    };
+    page
+}
+
+/// Encode a branch name for a URL path, keeping its `/`s.
+fn percent_encode(text: &str) -> String {
+    let mut out = String::new();
+    for b in text.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
+            out.push(b as char);
+        } else {
+            write!(out, "%{b:02X}").unwrap();
+        }
+    }
+    out
+}
+
+fn percent_decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn routes() {
+        assert!(matches!(route("/"), Some(View::Home)));
+        assert!(matches!(route("/repo/a/b"), Some(View::Repo(r)) if r.full() == "a/b"));
+        assert!(matches!(
+            route("/repo/a/b/pr/12"),
+            Some(View::PullRequest(_, 12))
+        ));
+        assert!(
+            matches!(route("/repo/a/b/branch/feature/x%20y"), Some(View::Branch(_, b)) if b == "feature/x y")
+        );
+        assert!(route("/repo/a/b/pr/x").is_none());
+        assert!(route("/repo/a/..").is_none());
+        assert!(route("/other").is_none());
+    }
+
+    #[test]
+    fn branch_names_round_trip() {
+        for name in ["main", "feature/foo", "a b#c%d", "ü"] {
+            assert_eq!(percent_decode(&percent_encode(name)).as_deref(), Some(name));
+        }
+    }
+}

@@ -7,7 +7,7 @@ Well, thats the plan anyway, currently it only has a basic CLI
 ## Installation
 
 ```shell
-# the web GUI, run `rukiew` in a repository to open the review in your browser
+# the web GUI, run `rukiew` to open it in your browser, and `rukiew --register` in each local clone you review
 cargo install --git https://github.com/rukai/rukiew rukiew
 # the CLI, run `rukiew-cli` in a repository to print the review
 cargo install --git https://github.com/rukai/rukiew rukiew-cli
@@ -15,7 +15,8 @@ cargo install --git https://github.com/rukai/rukiew rukiew-cli
 
 ## Goals
 
-* User runs command in local directory to open the application, it automatically diffs the current branch against main/master
+* User runs `rukiew` to open the application in the browser, and picks a PR or a local branch to review
+  * a branch is diffed against main/master, a PR is diffed as GitHub diffs it
 * reviews are organized by file, then by module, then by module item.
   * a module item is any item directly within a module, such as a function, struct, enum, trait, impl block, module declaration, inline module, alias or constant.
     It is the unit that is marked as reviewed.
@@ -345,8 +346,26 @@ This forms a graph of connections between the changes to present module items wi
 
 ### github integration
 
-1. oauth with github
-2. show UI for selecting PRs created by the user and with requested reviews for the user.
+GitHub is accessed through the [GitHub CLI](https://cli.github.com) `gh`, so rukiew has no login of its own, the user only needs to have run `gh auth login`.
+
+Pages:
+
+* `/` lists the user's open PRs on all of GitHub, those created by the user and those requesting the user's review, followed by the registered repos.
+* `/repo/<owner>/<name>` lists a registered repo's open PRs and its local branches.
+* `/repo/<owner>/<name>/pr/<number>` reviews a PR, diffing the merge base of the PR and its base branch against the PR's head, the same diff GitHub shows.
+  * The PR's commits are fetched into the registered clone if they are not already there.
+    No local refs are created and the working tree is not touched, so the PR does not need to be checked out.
+* `/repo/<owner>/<name>/branch/<branch>` reviews a local branch against the merge base with main/master.
+  The checked out branch includes uncommitted changes.
+* A review page's left pane is headed by `Home | <repo name>` links.
+
+Reviewing needs a local clone, so rukiew must be told where each repo's clone is:
+
+* `rukiew --register` registers the git repository it is run in as the local clone of every GitHub repo its remotes point at, so a fork with an `upstream` remote registers both.
+  It fails if the directory is not in a git repository or has no remote pointing at GitHub.
+* A page about a repo that is not registered asks the user to run `rukiew --register` in its clone.
+  The registered clone is checked to still exist and still have a remote pointing at the repo on every page load.
+* Registrations are kept in rukiew's state file, a JSON file shared by all of rukiew's persistent state, in the platform's state directory, such as `~/.local/state/rukiew/state.json` on Linux.
 
 ## Prior art
 

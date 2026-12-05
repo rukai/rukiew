@@ -1,29 +1,28 @@
 //! Web GUI for rukiew.
 //!
-//! Starts a web server on localhost and opens the browser to it.
-//! The root page is a review of the current branch, recomputed on every load,
-//! so refreshing the page picks up new changes.
+//! `rukiew` starts a web server on localhost and opens the browser to it, see [`pages`] for what it serves.
+//! `rukiew --register` records the local clone of a GitHub repo, so its pull requests and branches can be reviewed.
 
+mod github;
 mod highlight;
 mod html;
+mod pages;
+mod state;
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::Parser;
 use tiny_http::{Header, Response, Server};
 
-/// Review the current branch against main/master in the browser.
+/// Review GitHub pull requests and local branches in the browser.
 #[derive(Parser)]
 #[command(version)]
 struct Args {
-    /// The revision to diff against. Defaults to the merge base with main, or master if there is no main.
-    #[arg(long)]
-    base: Option<String>,
-
-    /// Diff against HEAD instead of the working tree, ignoring uncommitted changes.
-    #[arg(long)]
-    committed: bool,
+    /// Register the git repository at PATH, the current directory by default, as the local clone
+    /// of the GitHub repos its remotes point at, then exit.
+    #[arg(long, value_name = "PATH", num_args = 0..=1, default_missing_value = ".")]
+    register: Option<PathBuf>,
 
     /// The port to listen on. Defaults to any free port.
     #[arg(long, default_value_t = 0)]
@@ -32,19 +31,13 @@ struct Args {
     /// Do not open the browser.
     #[arg(long)]
     no_open: bool,
-
-    /// Path to the git repository.
-    #[arg(default_value = ".")]
-    repo: PathBuf,
 }
-
-const STYLE: &str = include_str!("style.css");
-const SCRIPT: &str = include_str!("app.js");
 
 fn main() -> Result<()> {
     let args = Args::parse();
-    // fail early on a bad repository rather than on the first request
-    rukiew_core::git::repo_name(&args.repo)?;
+    if let Some(path) = &args.register {
+        return register(path);
+    }
 
     let server = Server::http(("127.0.0.1", args.port))
         .map_err(|e| anyhow::anyhow!("failed to start the web server: {e}"))?;
@@ -53,7 +46,7 @@ fn main() -> Result<()> {
         .to_ip()
         .context("the web server is not listening on an IP address")?;
     let url = format!("http://{addr}/");
-    println!("rukiew is serving the review at {url}");
+    println!("rukiew is serving at {url}");
     if !args.no_open
         && let Err(e) = open::that_detached(&url)
     {
@@ -62,17 +55,11 @@ fn main() -> Result<()> {
     highlight::init();
 
     for request in server.incoming_requests() {
-        let response = match request.url() {
-            "/" => match review_page(&args) {
-                Ok(page) => Response::from_string(page).with_header(content_type("text/html")),
-                Err(e) => Response::from_string(format!("rukiew failed: {e:#}"))
-                    .with_status_code(500)
-                    .with_header(content_type("text/plain")),
-            },
-            _ => Response::from_string("not found")
-                .with_status_code(404)
-                .with_header(content_type("text/plain")),
-        };
+        let (status, html) = pages::respond(request.url());
+        let header = Header::from_bytes("Content-Type", "text/html; charset=utf-8").unwrap();
+        let response = Response::from_string(html)
+            .with_status_code(status)
+            .with_header(header);
         if let Err(e) = request.respond(response) {
             eprintln!("failed to respond to a request: {e}");
         }
@@ -80,60 +67,44 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn content_type(mime: &str) -> Header {
-    Header::from_bytes("Content-Type", format!("{mime}; charset=utf-8")).unwrap()
-}
+/// Record the repository at `path` as the local clone of every GitHub repo its remotes point at.
+fn register(path: &Path) -> Result<()> {
+    let root = rukiew_core::git::toplevel(path)
+        .with_context(|| format!("{} is not in a git repository", path.display()))?;
+    let mut repos: Vec<String> = github::remotes(&root)?
+        .into_iter()
+        .map(|(_, repo)| repo)
+        .collect();
+    repos.sort_by_key(|r| r.to_lowercase());
+    repos.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    if repos.is_empty() {
+        bail!(
+            "{} has no git remote pointing at a GitHub repo, add one with `git remote add`",
+            root.display()
+        );
+    }
 
-fn review_page(args: &Args) -> Result<String> {
-    let repo: &Path = &args.repo;
-    let base = match &args.base {
-        Some(base) => base.clone(),
-        None => rukiew_core::git::default_base(repo)?,
-    };
-    let old = rukiew_core::git::load_revision(repo, &base)?;
-    let new = if args.committed {
-        rukiew_core::git::load_revision(repo, "HEAD")?
-    } else {
-        rukiew_core::git::load_working_tree(repo)?
-    };
-    let repo_name = rukiew_core::git::repo_name(repo)?;
-    let review = rukiew_core::diff(&repo_name, &old, &new);
-    let page = html::render(&review);
-
-    let against = if args.committed {
-        "HEAD"
-    } else {
-        "working tree"
-    };
-    let main = if review.files.is_empty() {
-        r#"<p class="empty">No changes.</p>"#.to_owned()
-    } else {
-        page.main
-    };
-    Ok(format!(
-        r#"<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<title>rukiew - {repo_name}</title>
-<style>
-{STYLE}
-{css}</style>
-</head>
-<body>
-<nav id="tree">
-<div class="title"><b>{repo_name}</b> <span class="note">{base} → {against}</span></div>
-<ul>{tree}</ul>
-</nav>
-<main id="review">{main}</main>
-<script>
-{SCRIPT}</script>
-</body>
-</html>
-"#,
-        repo_name = html::escape(&repo_name),
-        base = html::escape(&base),
-        css = page.css,
-        tree = page.tree,
-    ))
+    let mut state = state::load()?;
+    for repo in repos {
+        let previous = state
+            .repo(&repo)
+            .map(|(key, r)| (key.to_owned(), r.path.clone()));
+        if let Some((key, _)) = &previous {
+            state.repos.remove(key);
+        }
+        state
+            .repos
+            .insert(repo.clone(), state::RepoState { path: root.clone() });
+        match previous {
+            Some((_, old)) if old != root => println!(
+                "registered {} as the local clone of {repo}, replacing {}",
+                root.display(),
+                old.display()
+            ),
+            _ => println!("registered {} as the local clone of {repo}", root.display()),
+        }
+    }
+    state::save(&state)?;
+    println!("saved to {}", state::path()?.display());
+    Ok(())
 }
