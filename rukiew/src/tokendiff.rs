@@ -531,6 +531,9 @@ impl<'a> Differ<'a> {
         if !oc.is_empty() && !nc.is_empty() {
             self.pair_comments(&oc, &nc);
         }
+        if self.unwrap_block(os, ns) {
+            return;
+        }
 
         // structural atoms of the same kind are paired in order
         let mut o_used = vec![false; os.len()];
@@ -605,6 +608,31 @@ impl<'a> Differ<'a> {
         for (a, b) in os_str.into_iter().zip(ns_str) {
             self.pairs.push((a, b, true));
         }
+    }
+
+    /// A block replaced by an expression, such as the match arm body `{ let x = ..; (a, x) }`
+    /// becoming `(a, b)`, is diffed by its tail expression, the rest of the block is removed.
+    /// Likewise for an expression wrapped in a block.
+    /// Without this the tokens of both are matched as one flat list, pairing brackets that do
+    /// not belong together.
+    fn unwrap_block(&mut self, os: &[Atom], ns: &[Atom]) -> bool {
+        let (o, n) = (self.o, self.n);
+        let (oa, na) = match (lone_block(o, os), lone_block(n, ns)) {
+            (Some(g), None) => match tail_expr(o, g) {
+                Some(t) => (t, ns),
+                None => return false,
+            },
+            (None, Some(g)) => match tail_expr(n, g) {
+                Some(t) => (os, t),
+                None => return false,
+            },
+            _ => return false,
+        };
+        if self.dice(&code_tokens_of(o, oa), &code_tokens_of(n, na)) < 0.5 {
+            return false;
+        }
+        self.diff_atoms(oa, na);
+        true
     }
 
     fn weak(&self, t: usize) -> bool {
@@ -686,6 +714,29 @@ impl<'a> Differ<'a> {
             }
         }
     }
+}
+
+/// The block that is the only code in `atoms`, such as the body of a match arm.
+fn lone_block<'b>(src: &Source, atoms: &'b [Atom]) -> Option<&'b Group> {
+    let mut code = atoms.iter().filter(|a| !is_comment(src, a));
+    match (code.next(), code.next()) {
+        (Some(Atom::Group(g)), None) if g.kind == SeqKind::Block && g.open.is_some() => Some(g),
+        _ => None,
+    }
+}
+
+/// The expression at the end of a block that gives its value, if it has one.
+fn tail_expr<'b>(src: &Source, block: &'b Group) -> Option<&'b [Atom]> {
+    let last = block.elems.last()?;
+    let end = last.atoms.iter().rev().find_map(last_tok)?;
+    (!src.is(end, ";")).then_some(&last.atoms[..])
+}
+
+fn code_tokens_of(src: &Source, atoms: &[Atom]) -> Vec<usize> {
+    let mut out = Vec::new();
+    atoms.iter().for_each(|a| atom_tokens(a, &mut out));
+    out.retain(|t| src.tokens[*t].kind != TokKind::Comment);
+    out
 }
 
 /// A separator inside added or removed code is part of it.

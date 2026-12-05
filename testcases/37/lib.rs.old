@@ -1,0 +1,20 @@
+fn render(it: &Item, e: &Entry) -> (Change, Body) {
+    match &e.status {
+        Status::Added => (
+            Change::Added,
+            Body::Rows(whole_rows(it.src, SpanKind::Added)),
+        ),
+        Status::MovedIn(from) => {
+            let rows = infos_for_new(it.src, it.range.clone(), SpanKind::Unchanged);
+            let rows = match build(it.src, it.elem) {
+                Some(root) => compact(rows, &root),
+                None => rows.into_iter().map(|r| r.row).collect(),
+            };
+            (
+                Change::Moved { from: from.clone() },
+                Body::Rows(rows),
+            )
+        }
+        _ => modified(it, e),
+    }
+}

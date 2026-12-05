@@ -1,0 +1,13 @@
+fn render(it: &Item, e: &Entry) -> (Change, Body) {
+    match &e.status {
+        Status::Added => (
+            Change::Added,
+            Body::Rows(whole_rows(it.src, SpanKind::Added)),
+        ),
+        Status::MovedIn(from) => (
+            Change::Moved { from: from.clone() },
+            render_compact(it).body,
+        ),
+        _ => modified(it, e),
+    }
+}

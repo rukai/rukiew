@@ -32,6 +32,10 @@ struct Run {
     /// Inserted before this new token.
     k: usize,
     own_row: bool,
+    /// For own rows split off after an inline head, such as the statements after the `{` of a
+    /// removed block: the old line of the head. The rows follow the new line that the head is
+    /// shown on, indented relative to it as they were to the head's line.
+    after_head: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -108,6 +112,7 @@ impl Renderer<'_> {
                             toks: vec![t],
                             k,
                             own_row: false,
+                            after_head: None,
                         });
                         open = true;
                     }
@@ -162,16 +167,20 @@ impl Renderer<'_> {
                 split.push(run);
                 continue;
             }
-            for (range, own_row) in [
-                (0..head_end, false),
-                (head_end..tail_start, true),
-                (tail_start..run.toks.len(), false),
+            // the head is shown inline before a token in the middle of a line, the whole lines follow that line
+            let mid_line = head_end > 0 && run.k < self.n_range.end && !self.n.starts_line(run.k);
+            let after_head = mid_line.then(|| self.o.tokens[run.toks[0]].line);
+            for (range, own_row, after_head) in [
+                (0..head_end, false, None),
+                (head_end..tail_start, true, after_head),
+                (tail_start..run.toks.len(), false, None),
             ] {
                 if !range.is_empty() {
                     split.push(Run {
                         toks: run.toks[range].to_vec(),
                         k: run.k,
                         own_row,
+                        after_head,
                     });
                 }
             }
@@ -231,10 +240,23 @@ impl Renderer<'_> {
         let (Some(&t0), Some(&t1)) = (toks.first(), toks.last()) else {
             return;
         };
-        let target = self.target_indent(run.k);
-        let append_sep =
-            !self.o.is(t1, ",") && run.k > self.n_range.start && self.n.is(run.k - 1, ",");
         let start_line = self.o.tokens[t0].line;
+        let target = match run.after_head {
+            Some(head_line) => {
+                let k_line = self.n.tokens[run.k].line;
+                self.n.line_indent(k_line)
+                    + self
+                        .o
+                        .line_indent(start_line)
+                        .saturating_sub(self.o.line_indent(head_line))
+            }
+            None => self.target_indent(run.k),
+        };
+        // a removed element of a list matches its siblings, a lone closing bracket is not an element
+        let append_sep = !self.o.is(t1, ",")
+            && !matches!(self.o.tokens[t0].kind, TokKind::Close(_))
+            && run.k > self.n_range.start
+            && self.n.is(run.k - 1, ",");
         let end_line = self.o.tokens[t1].end_line;
         let first_col = self.o.tokens[t0].col;
         // indentation is kept relative to the first line
@@ -343,15 +365,16 @@ impl Renderer<'_> {
         // own rows anchored to the first token of a line come before that line
         let mut own_by_line: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for (&k, rs) in &own_at {
-            let line = if k >= n_end {
-                last_line + 1
-            } else {
-                self.n.tokens[k].line
-            };
-            own_by_line
-                .entry(line)
-                .or_default()
-                .extend(rs.iter().copied());
+            for &r in rs {
+                let line = if k >= n_end {
+                    last_line + 1
+                } else if runs[r].after_head.is_some() {
+                    self.n.tokens[k].line + 1
+                } else {
+                    self.n.tokens[k].line
+                };
+                own_by_line.entry(line).or_default().push(r);
+            }
         }
 
         for line in first_line..=last_line + 1 {

@@ -1,0 +1,25 @@
+===lib.rs
+ mod example {
+     fn render(it: &Item, e: &Entry) -> (Change, Body) {
+         match &e.status {
+             Status::Added => (
+                 Change::Added,
+                 Body::Rows(whole_rows(it.src, SpanKind::Added)),
+             ),
+             >>> real world example, from this repository: a match arm body changed from a block to its tail expression
+             >>> the tail expression is diffed against the new expression, the rest of the block is removed
+~            Status::MovedIn(from) => [-{ -](
+-                let rows = infos_for_new(it.src, it.range.clone(), SpanKind::Unchanged);
+-                let rows = match build(it.src, it.elem) {
+-                    Some(root) => compact(rows, &root),
+-                    None => rows.into_iter().map(|r| r.row).collect(),
+-                };
+                 Change::Moved { from: from.clone() },
+~                [-Body::Rows-]{+render_compact+}([-rows-]{+it+}){+.body+},
+             ),
+             >>> a removed closing bracket is not a list element, so it is not given a trailing separator
+-            }
+             _ => modified(it, e),
+         }
+     }
+ }
