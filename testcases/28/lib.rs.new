@@ -1,0 +1,32 @@
+use std::cell::Cell;
+
+>>> a rule is added to a macro_rules! definition
+macro_rules! square {
+    ($x:expr) => {
+        $x * $x
+    };
+    ($x:expr, $y:expr) => {
+        $x * $y
+    };
+}
+
+>>> a static is added to a module level macro call
+thread_local! {
+    static COUNTER: Cell<u32> = Cell::new(0);
+    static ENABLED: Cell<bool> = Cell::new(true);
+}
+
+pub fn area(side: u32) -> u32 {
+    square!(side)
+}
+
+pub fn tokens(name: &syn::Ident, method: &syn::Ident) -> proc_macro2::TokenStream {
+    quote::quote! {
+        impl #name {
+            >>> the method name is replaced with an interpolation
+            pub fn #method() -> &'static str {
+                stringify!(#name)
+            }
+        }
+    }
+}

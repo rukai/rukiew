@@ -1,0 +1,25 @@
+use std::cell::Cell;
+
+macro_rules! square {
+    ($x:expr) => {
+        $x * $x
+    };
+}
+
+thread_local! {
+    static COUNTER: Cell<u32> = Cell::new(0);
+}
+
+pub fn area(side: u32) -> u32 {
+    square!(side)
+}
+
+pub fn tokens(name: &syn::Ident) -> proc_macro2::TokenStream {
+    quote::quote! {
+        impl #name {
+            fn describe() -> &'static str {
+                stringify!(#name)
+            }
+        }
+    }
+}

@@ -1,0 +1,34 @@
+===lib.rs
+ mod example {
+     >>> the rules of a macro_rules! definition do not parse as Rust, so they are diffed as tokens
+     macro_rules! square {
+         ($x:expr) => {
+             $x * $x
+         };
++        ($x:expr, $y:expr) => {
++            $x * $y
++        };
+     }
+
+     >>> the input of thread_local! is a block of statements that parses as Rust, so it is diffed as Rust
+     thread_local! {
+         static COUNTER: Cell<u32> = Cell::new(0);
++        static ENABLED: Cell<bool> = Cell::new(true);
+     }
+
+~    pub fn tokens(name: &syn::Ident{+, method: &syn::Ident+}) -> proc_macro2::TokenStream {
+         >>> `impl #name` does not parse as Rust, so the input of quote! is diffed as tokens
+         quote::quote! {
+             impl #name {
+                 >>> the old contents of this group parse as Rust, but `fn #method` does not
+                 >>> it must parse in both versions to be diffed as Rust, so both versions are diffed as tokens
+~                {+pub +}fn [-describe-]{+#method+}() -> &'static str {
+                     stringify!(#name)
+                 }
+             }
+         }
+     }
+
+     >>> area and the use statement are unchanged and not shown
+     …
+ }

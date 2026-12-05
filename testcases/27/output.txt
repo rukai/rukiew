@@ -1,0 +1,25 @@
+===lib.rs
+ mod example {
+     pub async fn run(mut rx: Receiver<Msg>, mut shutdown: Receiver<()>, state: State) {
+         loop {
+             >>> the input of select! does not parse as Rust, so it is diffed as tokens
+             tokio::select! {
++                biased;
+
+                 >>> each arm body parses as Rust in both versions, so it is diffed as Rust
+                 Some(msg) = rx.recv() => {
+~                    handle(msg{+, &state+}).await;
+                 }
+                 >>> the arm header is diffed as tokens
+~                [-_-]{+Some(())+} = shutdown.recv() => {
+                     break;
+                 }
++                _ = sleep(TIMEOUT) => {
++                    tracing::warn!("idle");
++                }
+             }
+         }
+     }
+
+     …
+ }

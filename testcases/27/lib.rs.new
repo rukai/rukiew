@@ -1,0 +1,27 @@
+use app::{handle, Msg, State};
+use tokio::sync::mpsc::Receiver;
+use tokio::time::{sleep, Duration};
+
+const TIMEOUT: Duration = Duration::from_secs(30);
+
+pub async fn run(mut rx: Receiver<Msg>, mut shutdown: Receiver<()>, state: State) {
+    loop {
+        tokio::select! {
+            >>> a line is added
+            biased;
+
+            Some(msg) = rx.recv() => {
+                >>> a change inside an arm body
+                handle(msg, &state).await;
+            }
+            >>> a change to an arm header
+            Some(()) = shutdown.recv() => {
+                break;
+            }
+            >>> an arm is added
+            _ = sleep(TIMEOUT) => {
+                tracing::warn!("idle");
+            }
+        }
+    }
+}

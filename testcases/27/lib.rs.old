@@ -1,0 +1,18 @@
+use app::{handle, Msg, State};
+use tokio::sync::mpsc::Receiver;
+use tokio::time::{sleep, Duration};
+
+const TIMEOUT: Duration = Duration::from_secs(30);
+
+pub async fn run(mut rx: Receiver<Msg>, mut shutdown: Receiver<()>, state: State) {
+    loop {
+        tokio::select! {
+            Some(msg) = rx.recv() => {
+                handle(msg).await;
+            }
+            _ = shutdown.recv() => {
+                break;
+            }
+        }
+    }
+}

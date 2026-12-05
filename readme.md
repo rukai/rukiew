@@ -88,7 +88,7 @@ Cargo.lock
 
 ### Ordering
 
-* Module items are unordered, except for constants, use statements and type aliases.
+* Module items are unordered, except for constants, use statements, type aliases, `macro_rules!` definitions and macro calls.
   The items within an impl block or trait definition are unordered, including associated constants and types.
   Moving an unordered item is not a change, so an item that was only moved does not show up in the diff.
   * Within an [unordered scope](#unordered-scopes), the added, removed and changed items are listed in the order they appear in the new file.
@@ -97,6 +97,8 @@ Cargo.lock
     * When a removed item and an added item land in the same position, the removed item comes first.
   * Impl blocks that belong to a type are the exception, see [Impl blocks](#impl-blocks).
 * Module level constants, use statements and type aliases are ordered, relative to the other items of the same kind in the same module.
+* Module level `macro_rules!` definitions and macro calls, such as `thread_local! { .. }`, are ordered relative to each other.
+  A `macro_rules!` macro can only be used below its definition, and a macro call has no name to match it by.
 * Function implementations, struct contents and enum contents are ordered.
   This includes statements, match arms, struct fields and enum variants.
 * An item's attributes are ordered, as are the elements within an attribute, such as the traits in a `#[derive(..)]`.
@@ -134,6 +136,29 @@ A module, an impl block and a trait definition are each an unordered scope, and 
   * An impl block that does not belong to a type has no context, and is placed like any other item.
 * A trait impl does not include the trait definition as context, the trait is often in another crate.
 * A trait definition is not given any context.
+
+### Macros
+
+A macro's input is a stream of tokens, not parsed Rust.
+rustfmt only formats a macro call whose input parses as Rust, so the input of any other macro call keeps the layout it was written in.
+
+* A macro's input is diffed as Rust when it parses as Rust, otherwise it is diffed as tokens.
+  * It parses as Rust if it is a comma separated list of expressions, such as `format!(..)`, `vec![..]` or `assert_eq!(..)`, or a block of statements.
+    This is the same check rustfmt uses to decide whether to format a macro call.
+  * It is only diffed as Rust if it parses in both the old and new versions, otherwise both versions are diffed as tokens.
+* A token diff follows the same rules as a Rust diff wherever they do not depend on the Rust syntax.
+  * Tokens are compared with whitespace disregarded, and are shown in the new layout.
+  * Tokens are ordered.
+  * The list separator rule still applies, so a separator is counted as part of the element next to it.
+    Apart from that, commas are compared like any other token.
+  * Each `( .. )`, `[ .. ]` and `{ .. }` group is a scope, so its opening and closing lines are displayed when it contains a changed line.
+  * For [elision](#elision) context, each line is a statement, except that a line ending in an opening bracket extends to the line with its matching closing bracket, like a match arm.
+  * The contents of each group are checked again, a group whose contents parse as Rust in both versions is diffed as Rust.
+    For example, the arm bodies of `tokio::select! { .. }` are diffed as Rust while the arm headers are diffed as tokens.
+    A group that does not parse does not affect its siblings.
+* A token diff is not an error, the file still parsed.
+  Only a file that fails to parse is shown as a plain text diff.
+* Specific macros, such as `tokio::select!` or `quote!`, are not special cased.
 
 ### Elision
 
