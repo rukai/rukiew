@@ -1,0 +1,51 @@
+===lib.rs
+ mod example {
+     >>> the common first words are kept but the rest is 50 characters or more, so the comment falls back
+-    /// Sums up all orders that are not cancelled.
++    /// Sums up the active orders in a region, returns None when there are none.
+~    pub fn summarize(orders: &[Order]{+, region: Option<&str>+}) -> {+Option<+}Summary{+>+} {
+         >>> statements are ordered, so moving `largest` to the top is a removal and an addition
++        let mut largest = 0;
+         let mut total = 0;
+         let mut count = 0;
+-        let mut largest = 0;
+         for order in orders {
+             >>> `total += ..` and `count += 1` are unchanged, but they moved into the new `if` block
+             >>> statements are only matched within the same block, so the whole old body is removed and the whole new body is added
+             >>> the `if` statements are only a frame in common, so they are not paired up either
+-            if order.cancelled {
+-                continue;
+-            }
+-            total += order.amount;
+-            count += 1;
+-            if order.amount > largest {
+-                largest = order.amount;
+-            }
++            if let Some(region) = region {
++                if order.region != region {
++                    continue;
++                }
++            }
++            if !order.cancelled {
++                total += order.amount;
++                count += 1;
++                largest = largest.max(order.amount);
++            }
+         }
+         >>> only `let average =` and `;` are unchanged, so it is shown as a removal and an addition
+         >>> removed rows come before added rows, so the removed `let average` comes before the added `if count == 0`
+-        let average = if count > 0 { total / count } else { 0 };
++        if count == 0 {
++            return None;
++        }
++        let average = total
++            .checked_div(count)
++            .unwrap_or_default();
+         >>> more than the frame is unchanged, so every small change is marked within a single line
+~        log_summary(&orders, total, count{+ as u32+}, [-Some(-]largest[-)-], average{+.min(total)+}, Currency::[-Usd-]{+Eur+}, [-false-]{+true+});
+~        {+Some(+}Summary { total, count, largest, average }{+)+}
+     }
+
+     >>> the structs and the use statement are unchanged and not shown
+     …
+ }

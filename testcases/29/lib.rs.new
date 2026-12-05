@@ -1,0 +1,44 @@
+use reporting::{log_summary, Currency};
+
+pub struct Order {
+    pub id: u64,
+    pub amount: u64,
+    pub cancelled: bool,
+    pub region: String,
+}
+
+pub struct Summary {
+    pub total: u64,
+    pub count: u64,
+    pub largest: u64,
+    pub average: u64,
+}
+
+>>> a heavy refactor: statements reordered, the loop body wrapped in a new `if`, an expression rewritten,
+>>> and a call with many small changes to its arguments
+/// Sums up the active orders in a region, returns None when there are none.
+pub fn summarize(orders: &[Order], region: Option<&str>) -> Option<Summary> {
+    let mut largest = 0;
+    let mut total = 0;
+    let mut count = 0;
+    for order in orders {
+        if let Some(region) = region {
+            if order.region != region {
+                continue;
+            }
+        }
+        if !order.cancelled {
+            total += order.amount;
+            count += 1;
+            largest = largest.max(order.amount);
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    let average = total
+        .checked_div(count)
+        .unwrap_or_default();
+    log_summary(&orders, total, count as u32, largest, average.min(total), Currency::Eur, true);
+    Some(Summary { total, count, largest, average })
+}

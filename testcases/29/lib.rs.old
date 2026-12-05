@@ -1,0 +1,35 @@
+use reporting::{log_summary, Currency};
+
+pub struct Order {
+    pub id: u64,
+    pub amount: u64,
+    pub cancelled: bool,
+    pub region: String,
+}
+
+pub struct Summary {
+    pub total: u64,
+    pub count: u64,
+    pub largest: u64,
+    pub average: u64,
+}
+
+/// Sums up all orders that are not cancelled.
+pub fn summarize(orders: &[Order]) -> Summary {
+    let mut total = 0;
+    let mut count = 0;
+    let mut largest = 0;
+    for order in orders {
+        if order.cancelled {
+            continue;
+        }
+        total += order.amount;
+        count += 1;
+        if order.amount > largest {
+            largest = order.amount;
+        }
+    }
+    let average = if count > 0 { total / count } else { 0 };
+    log_summary(&orders, total, count, Some(largest), average, Currency::Usd, false);
+    Summary { total, count, largest, average }
+}
