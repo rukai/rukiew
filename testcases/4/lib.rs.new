@@ -1,5 +1,6 @@
 use serde::*;
 use foo::Foo;
+pub use foo::Bar;
 
 const BAR_OLD: i32 = 0;
 const BAR: i32 = 1;

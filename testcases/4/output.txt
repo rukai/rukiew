@@ -1,6 +1,8 @@
 ===lib.rs
->>> Do not show any module level `use` statements but if a glob import is used include an addition chunk as below
+>>> Do not show any module level `use` statements, except for glob imports and `pub use` re-exports, which are shown in an addition chunk as below
 +use serde::*;
+>>> `pub use` is shown because it changes the public API of the module
++pub use foo::Bar;
 >>> display ellipsis if there are other use's in this module
 …
 
