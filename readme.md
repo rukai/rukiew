@@ -11,7 +11,7 @@ Well, thats the plan anyway, currently nothing exists.
   * a chunk is always a function, struct/enum, impl block+struct/enum, alias, constant or other top level type
   * functions will be further semantically broken up into scopes but these are not chunks.
 * UI layout
-  * left pane is a list of all files with chunks - MaximumVP will allow for other formats here
+  * left pane is a list of all files with chunks
     * clicking on a chunk jumps to it
     * clicking on a file jumps to it
   * main area shows the chunks under review in an infinite scroll
@@ -26,7 +26,7 @@ Well, thats the plan anyway, currently nothing exists.
 * syntax highlighting for sh, cpp, c, ts, js, html, css, md, rb, yaml, json, toml, lock, .gitignore
 * if an error is encountered when processing a file, display a big error followed by a non-chunked version of the file
 * Never hide large files
-* for designing the exact diff format, we can assume that once code reaches rukiew it compiles and passes standard clippy lints
+* for designing the exact diff format, we can assume that once code reaches rukiew it compiles and passes standard clippy lints. It's also fine for the happy path to assume rustfmt'd code, but since rustfmt just bails when it doesnt like something, we still need basic handling for non rustfmt'd code
 
 ### example left pane
 
@@ -114,9 +114,7 @@ By the end of this stage we should have:
 
 Build a GUI on top of the library
 
-For UI, I dont have strong opinions, maybe we should use GPUI? Maybe we should serve an html+css page?
-It definitely needs to have web level support for copying text.
-Do we need an LSP for the MVP or MaximumVP
+For UI, host a webserver and open the webbrowser to localhost.
 
 Chunks will look largely like they do in the CLI, one big difference is they can be dynamically expanded.
 
@@ -131,8 +129,8 @@ All ellipsis in the textual diff will include expanding buttons in the GUI.
 
 ### mark as reviewed
 
-middle click a chunk to mark as reviewed.
-Reviewed chunks are not hidden or compressed but instead put at the bottom of the page. Do not hide it just put them all below a seperator like:
+Button to mark a chunk as reviewed.
+Reviewed chunks are not hidden or compressed but instead put at the bottom of the page. Do not hide it, just put them all below a seperator like:
 
 ```text
 --- reviewed ---`
