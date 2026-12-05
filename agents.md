@@ -1,0 +1,5 @@
+## Rukiew - a structural diff review tool for rust
+
+Refer to readme.md for spec and testcases for extensive example behaviours.
+
+The implementation of this project is entirely LLM authored by you, so make any changes you believe are required to maintain a robust and simple codebase.

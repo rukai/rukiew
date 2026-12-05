@@ -1,0 +1,14 @@
+[workspace]
+resolver = "3"
+members = ["rukiew", "rukiew-cli"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+rukiew = { path = "rukiew" }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+libtest-mimic = "0.8"
+thiserror = "2"
