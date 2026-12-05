@@ -1,0 +1,6 @@
+>>> config.rs moved to config/mod.rs, this alone is not a change because the module path is the same
+pub mod defaults;
+
+pub struct Config {
+    pub port: u16,
+}

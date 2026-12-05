@@ -1,0 +1,3 @@
+pub fn clamp_port(port: u16) -> u16 {
+    port.max(1024)
+}

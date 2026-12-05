@@ -1,4 +1,4 @@
-===lib.rs
+===example (lib.rs)
 >>> doc comments are part of the item they document
 >>> same start and the changed text is short, so this is a `~` line
 >>> the `.` is part of the word it touches, so `value.` is replaced as a whole word

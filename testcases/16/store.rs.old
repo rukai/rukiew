@@ -1,0 +1,3 @@
+pub fn save(key: &str) -> bool {
+    !key.is_empty()
+}

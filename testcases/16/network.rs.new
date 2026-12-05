@@ -1,0 +1,2 @@
+>>> identical to net.rs, apart from formatting
+pub fn connect(port: u16) -> bool { port != 0 }

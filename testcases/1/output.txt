@@ -1,4 +1,4 @@
-===lib.rs
+===example (lib.rs)
  >>> struct definition is included as context
  struct Person {
      name: String,

@@ -1,0 +1,3 @@
+pub fn connect(port: u16) -> bool {
+    port != 0
+}

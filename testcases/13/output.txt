@@ -1,4 +1,4 @@
-===lib.rs
+===example (lib.rs)
 >>> total has no item before it in the old file, so it is placed first
 -pub fn total(stack: &Stack) -> i32 {
 -    stack.items.iter().sum()

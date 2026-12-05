@@ -11,13 +11,15 @@ Well, thats the plan anyway, currently nothing exists.
   * a chunk is always a function, struct/enum, impl block+struct/enum, alias, constant or other top level type
   * functions will be further semantically broken up into scopes but these are not chunks.
 * UI layout
-  * left pane is a list of all files with chunks
+  * left pane is a list of all modules and non-Rust files with chunks, see [Modules](#modules)
     * clicking on a chunk jumps to it
-    * clicking on a file jumps to it
+    * clicking on a module or file jumps to it
   * main area shows the chunks under review in an infinite scroll
     * performance is important here and smooth scrolling is expected.
     * real estate is precious, keep this area fairly tight
-    * group chunks by file
+    * group chunks by module
+    * each module is headed by its full module path, with its new file path shown to the right of it less prominently.
+      Only the new file path is shown, never the old one.
   * chunk display
     * Basic look of syntax should be like github - syntax highlighting + background color indicates added/removed
     * no line numbers, it would get in the way of the structural diffing
@@ -31,11 +33,13 @@ Well, thats the plan anyway, currently nothing exists.
 ### example left pane
 
 ```text
-* dpedal_firmware/src/main.rs
+* dpedal_firmware
   ➕ fn main
-* dpedal_firmware/src/foo.rs
+* dpedal_firmware::foo
   ➕ Foo.bar
   ➖ Foo.baz
+  ↪ fn qux (from dpedal_firmware::bar)
+* dpedal_firmware::network (renamed from dpedal_firmware::net)
 --- reviewed ---
 Cargo.lock
 ```
@@ -125,6 +129,49 @@ Cargo.lock
 * Module level `use` statements are never shown, except glob imports and `pub use` re-exports.
   Because use statements are ordered, a hidden use statement next to a shown one is marked with `…`.
 
+## Modules
+
+Rust code is organized by module rather than by file.
+The module tree is built syntactically, no LSP or type information is needed.
+
+* Crate roots come from `Cargo.toml`, such as `src/lib.rs`, `src/main.rs` and `src/bin/*.rs`.
+* `mod foo;` is followed to `foo.rs` or `foo/mod.rs`, or to the file named by a `#[path = "..."]` attribute.
+* An inline `mod foo { .. }` is its own module.
+* Every item is identified by its full module path, starting with the crate name, such as `my_crate::net::connect`.
+* A Rust file that is not reachable from any crate root, or whose module cannot be determined syntactically, falls back to being identified by its file path.
+
+### Module display
+
+* Each module is shown under its own header, with the modules sorted alphabetically by full module path.
+  Non-Rust files and unreachable Rust files come after the modules, sorted alphabetically by file path.
+* Moving a module to a different file without changing its module path is not a change, such as `foo.rs` becoming `foo/mod.rs`.
+* The items of an inline module are shown under that module's header, not within the parent module.
+  They are shown without the indentation of the `mod` block.
+* A module declaration, such as `pub mod foo;`, is an unordered item of its parent module and is diffed like any other item.
+  This is how adding or removing a module, or changing its visibility or attributes, shows up in the parent.
+* A module that was removed has no new file, so its header shows only its module path.
+
+### Renamed modules
+
+* A module whose path changed but whose contents are identical is a rename.
+  Identical means it would produce no diff under the [Diff rules](#diff-rules), so formatting changes are allowed.
+  * Each module is considered on its own, its contents are its items, not its child modules.
+  * A renamed module is shown as just its header, with the path change marked: `===my_crate::[-net-]{+network+} (network.rs)`
+  * The declaration of a renamed module is not shown in the parent module, the rename already covers it.
+* If anything else in the module changed it is not a rename.
+  The old module is shown as removed and the new module is shown as added.
+* Better heuristics, such as detecting a rename with small changes, are left until after the MVP.
+
+### Moved items
+
+* An item removed from one module and added to another with an identical definition is a move.
+  Identical means it would produce no diff under the [Diff rules](#diff-rules).
+* A move is shown only in the new module, in that module's usual chunk order.
+  It is preceded by a `>moved from <old module path>` line, and the contents of its `{ .. }` are replaced with `…` (subject to the run of 1 rule).
+* If the definition changed at all it is not a move.
+  It is shown as a removal from the old module and an addition to the new module.
+* Better heuristics, such as detecting a move with small changes, are left until after the MVP.
+
 ## Stages
 
 Planned stages of development, currently none of this is complete.
@@ -179,7 +226,7 @@ provide some sort of mechanism for a currently selected chunk:
 
 Option to form a graph of connections between the changes to present chunks with the least amount of dependencies first.
 
-* this will change the UI to remove function grouping, but chunks should still indicate the file they are from.
+* this will change the UI to remove module grouping, but chunks should still indicate the module they are from.
 * provide options: ReorderWithinFile, ReorderAcrossFiles, None
 
 ### github integration
@@ -203,6 +250,9 @@ Difftastic is close but there a few key differences to what I need:
 
 Test cases live in the `testcases` folder.
 Each test case consists of `*.old` and `*.new` files, when fed into the test, the `.old`/`.new` postfix is stripped out.
+Files can be in subdirectories, such as `config/mod.rs.new`.
+A file with only a `.new` version was added and a file with only an `.old` version was removed.
+A test case without a `Cargo.toml` is treated as a library crate named `example` with `lib.rs` as its root.
 The `output.txt` contains the exact output of the CLI with the old and new files fed into the engine as if they were a branch.
 The inputs and outputs can contain test comments which look like `>>> some extra context`.
 The actual engine never outputs `>>>` style comments, its used purely in the test cases to give extra context.
@@ -215,7 +265,10 @@ Each line of output starts with a single character prefix:
 * `~` a line that mixes unchanged code with added and/or removed code
 
 A blank line has no prefix.
-Each file appears under a single `===path` header, and chunks within a file are separated by a blank line.
+Each module appears under a single `===module::path (new/file/path.rs)` header, and chunks within a module are separated by a blank line.
+Modules are separated by a blank line.
+Non-Rust files, and Rust files that are not part of the module tree, appear under a `===file/path` header instead.
+A `>moved from <module path>` line marks an item that was moved from another module, see [Moved items](#moved-items).
 
 Within a `~` line, the exact removed and added spans are marked in the style of `git diff --word-diff`: `[-removed-]` and `{+added+}`.
 Lines that are entirely added or removed are not marked, the `+`/`-` prefix is enough.

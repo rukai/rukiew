@@ -1,4 +1,4 @@
-===lib.rs
+===example (lib.rs)
 >>> constants are ordered, so a move is shown as a removal at the old position and an addition at the new position
 -pub const MIN: u32 = 1;
  pub const MAX: u32 = 10;

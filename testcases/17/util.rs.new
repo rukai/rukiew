@@ -1,0 +1,14 @@
+pub fn clamp_port(port: u16) -> u16 {
+    port.max(1024)
+}
+
+>>> moved from config with an identical definition
+pub fn parse_port(value: &str) -> Option<u16> {
+    let port = value.trim().parse().ok()?;
+    (port != 0).then_some(port)
+}
+
+>>> moved from config, but the definition changed
+pub fn default_port() -> u16 {
+    8000
+}

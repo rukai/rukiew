@@ -1,0 +1,12 @@
+pub struct Config {
+    pub port: u16,
+}
+
+pub fn parse_port(value: &str) -> Option<u16> {
+    let port = value.trim().parse().ok()?;
+    (port != 0).then_some(port)
+}
+
+pub fn default_port() -> u16 {
+    8080
+}

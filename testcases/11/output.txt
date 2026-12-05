@@ -1,4 +1,4 @@
-===lib.rs
+===example (lib.rs)
  pub fn checkout(prices: &[u64], coupon: Option<u64>, express: bool) -> u64 {
      >>> the closest statement fits in 3 lines, the next statement would go over 3 lines even with its contents elided, so context stops
      …

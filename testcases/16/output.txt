@@ -1,0 +1,21 @@
+===example (lib.rs)
+>>> the declaration of the renamed `net` module is not shown, the rename covers it
+>>> `store` was not renamed because its contents changed, so its declaration is a removal and an addition
+-pub mod store;
++pub mod storage;
+
+>>> the contents are identical, so this is a rename and only the header is shown
+===example::[-net-]{+network+} (network.rs)
+
+>>> `storage` has a changed function, so it is not a rename of `store`
+>>> it is shown as a new module, and `store` as a removed module
+===example::storage (storage.rs)
++pub fn save(key: &str) -> bool {
++    !key.is_empty() && key.len() < 64
++}
+
+>>> a removed module has no new file, so no file path is shown
+===example::store
+-pub fn save(key: &str) -> bool {
+-    !key.is_empty()
+-}

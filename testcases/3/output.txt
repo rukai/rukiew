@@ -1,4 +1,4 @@
-===lib.rs
+===example (lib.rs)
  >>> the enum is unchanged context, only its first 6 variants are shown
  enum KeyboardKey {
      A,

@@ -1,4 +1,4 @@
-===lib.rs
+===example (lib.rs)
  pub fn summarize(items: &[Item], min: u64, max: u64) -> String {
      >>> the old statement was on one line, it is shown in the new layout and the old line placement is never shown
      let total: u64 = items

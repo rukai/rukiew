@@ -1,4 +1,4 @@
-===lib.rs
+===example (lib.rs)
  pub fn summarize(items: &[Item], min: u64, max: u64) -> String {
      >>> the chain is shown with its new line placement; only the added call is marked as an addition
      let total: u64 = items

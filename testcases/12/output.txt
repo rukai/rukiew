@@ -1,4 +1,4 @@
-===lib.rs
+===example (lib.rs)
  >>> the first 6 fields are always shown
  pub struct Config {
      pub name: String,

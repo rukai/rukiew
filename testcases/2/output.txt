@@ -1,4 +1,4 @@
-===lib.rs
+===example (lib.rs)
  struct Person {
      name: String,
      age: i32

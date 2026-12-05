@@ -1,4 +1,4 @@
-===lib.rs
+===example (lib.rs)
 >>> Do not show module level `use` statements, except for glob imports and `pub use` re-exports
 +use serde::*;
 >>> `use foo::Foo;` was also added but is hidden, use statements are ordered so an ellipsis marks its position

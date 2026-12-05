@@ -1,4 +1,4 @@
-===lib.rs
+===example (lib.rs)
  >>> the removed parameter gets its own row because the other parameters are each on their own row
  pub fn process_orders(
      orders: &[Order],
