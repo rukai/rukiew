@@ -1,0 +1,1070 @@
+===cargo-nextest/src/dispatch.rs
+ mod cargo_nextest::dispatch {
+     #[derive(Debug, Args)]
+     #[command(version)]
+     struct AppOpts {
+         #[clap(flatten)]
+         common: CommonOpts,
+
+         #[clap(subcommand)]
+         command: Command,
+     }
+
+     impl AppOpts {
+         /// Execute the command.
+         ///
+         /// Returns the exit code.
+         fn exec(self, cli_args: Vec<String>, output_writer: &mut OutputWriter) -> Result<i32> {
+             let output = self.common.output.init();
+
+             match self.command {
+                 …
+                 Command::Archive {
+                     cargo_options,
++                    profile,
+                     archive_file,
+                     archive_format,
+                     zstd_level,
+                 } => {
+                     …
+                     app.exec_archive(
++                        profile.as_deref(),
+                         &archive_file,
+                         archive_format,
+                         zstd_level,
+                         output_writer,
+                     )?;
+                     Ok(0)
+                 }
+                 …
+             }
+         }
+     }
+
+     #[derive(Debug, Subcommand)]
+     enum Command {
+         /// List tests in workspace
+         ///
+         /// This command builds test binaries and queries them for the tests they contain.
+         ///
+         /// Use --verbose to get more information about tests, including test binary paths and skipped
+         /// tests.
+         ///
+         /// Use --message-format json to get machine-readable output.
+         ///
+         /// For more information, see <https://nexte.st/book/listing>.
+         List {
+             #[clap(flatten)]
+             cargo_options: CargoOptions,
+
+             #[clap(flatten)]
+             build_filter: TestBuildFilter,
+
+             /// Output format
+             #[arg(
+                 short = 'T',
+                 long,
+                 value_enum,
+                 default_value_t,
+                 help_heading = "Output options",
+                 value_name = "FMT"
+             )]
+             message_format: MessageFormatOpts,
+
+             /// Type of listing
+             #[arg(
+                 long,
+                 value_enum,
+                 default_value_t,
+                 help_heading = "Output options",
+                 value_name = "TYPE"
+             )]
+             list_type: ListType,
+
+             #[clap(flatten)]
+             reuse_build: ReuseBuildOpts,
+         },
+         /// Build and run tests
+         ///
+         /// This command builds test binaries and queries them for the tests they contain,
+         /// then runs each test in parallel.
+         ///
+         /// For more information, see <https://nexte.st/book/running>.
+         #[command(visible_alias = "r")]
+         Run(RunOpts),
+         /// Build and archive tests
+         ///
+         /// This command builds test binaries and archives them to a file. The archive can then be
+         /// transferred to another machine, and tests within it can be run with `cargo nextest run
+         /// --archive-file`.
+         ///
+         /// The archive is a tarball compressed with Zstandard (.tar.zst).
+         Archive {
+             #[clap(flatten)]
+             cargo_options: CargoOptions,
+
++            /// Nextest profile to use
++            #[arg(long, short = 'P', env = "NEXTEST_PROFILE")]
++            profile: Option<String>,
+
+             /// File to write archive to
+             #[arg(
+                 long,
+                 name = "archive-file",
+                 help_heading = "Archive options",
+                 value_name = "PATH"
+             )]
+             archive_file: Utf8PathBuf,
+
+             /// Archive format
+             ///
+             /// `auto` uses the file extension to determine the archive format. Currently supported is
+             /// `.tar.zst`.
+             #[arg(
+                 long,
+                 value_enum,
+                 help_heading = "Archive options",
+                 value_name = "FORMAT",
+                 default_value_t
+             )]
+             archive_format: ArchiveFormatOpt,
+
+             /// Zstandard compression level (-7 to 22, higher is more compressed + slower)
+             #[arg(
+                 long,
+                 help_heading = "Archive options",
+                 value_name = "LEVEL",
+                 default_value_t = 0,
+                 allow_negative_numbers = true
+             )]
+             zstd_level: i32,
+             // ReuseBuildOpts, while it can theoretically work, is way too confusing so skip it.
+         },
+         /// Show information about nextest's configuration in this workspace.
+         ///
+         /// This command shows configuration information about nextest, including overrides applied to
+         /// individual tests.
+         ///
+         /// In the future, this will show more information about configurations and overrides.
+         ShowConfig {
+             #[clap(subcommand)]
+             command: ShowConfigCommand,
+         },
+         /// Manage the nextest installation
+         #[clap(name = "self")]
+         Self_ {
+             #[clap(subcommand)]
+             command: SelfCommand,
+         },
+     }
+
+     #[derive(Debug)]
+     struct BaseApp {
+         output: OutputContext,
+         cargo_metadata_json: Arc<String>,
+         package_graph: Arc<PackageGraph>,
+         // Potentially remapped workspace root (might not be the same as the graph).
+         workspace_root: Utf8PathBuf,
+         manifest_path: Option<Utf8PathBuf>,
+         reuse_build: ReuseBuildInfo,
+         …
+     }
+
+     impl BaseApp {
+         fn exec_archive(
+             &self,
++            profile_name: Option<&str>,
+             output_file: &Utf8Path,
+             format: ArchiveFormatOpt,
+             zstd_level: i32,
+             output_writer: &mut OutputWriter,
+         ) -> Result<()> {
+             // Do format detection first so we fail immediately.
+             let format = format.to_archive_format(output_file)?;
+             let binary_list = self.build_binary_list()?;
+             let path_mapper = PathMapper::noop();
+
++            let build_platforms = binary_list.rust_build_meta.build_platforms()?;
++            let (_, config) = self.load_config()?;
++            let profile = self
++                .load_profile(profile_name, &config)?
++                .apply_build_platforms(&build_platforms);
+
+             let mut reporter = ArchiveReporter::new(self.output.verbose);
+             …
+             let mut writer = output_writer.stderr_writer();
+-            archive_to_file(
+-                &binary_list,
+-                &self.cargo_metadata_json,
+-                // Note that path_mapper is currently a no-op -- we don't support reusing builds for
+-                // archive creation because it's too confusing.
+-                &path_mapper,
+-                format,
+-                zstd_level,
+-                output_file,
+-                |event| {
+-                    reporter.report_event(event, &mut writer)?;
+-                    writer.flush()
+-                },
+-            )
++            archive_to_file(
++                profile,
++                &binary_list,
++                &self.cargo_metadata_json,
++                // Note that path_mapper is currently a no-op -- we don't support reusing builds for
++                // archive creation because it's too confusing.
++                &path_mapper,
++                format,
++                zstd_level,
++                output_file,
++                |event| {
++                    reporter.report_event(event, &mut writer)?;
++                    writer.flush()
++                },
++            )
+             .map_err(|err| ExpectedError::ArchiveCreateError {
+                 archive_file: output_file.to_owned(),
+                 err,
+             })?;
+
+             Ok(())
+         }
+
++        fn load_profile<'cfg>(
++            &self,
++            profile_name: Option<&str>,
++            config: &'cfg NextestConfig,
++        ) -> Result<NextestProfile<'cfg, PreBuildPlatform>> {
++            let profile_name = profile_name.unwrap_or_else(|| {
++                // The "official" way to detect a miri environment is with MIRI_SYSROOT.
++                // https://github.com/rust-lang/miri/pull/2398#issuecomment-1190747685
++                if std::env::var_os("MIRI_SYSROOT").is_some() {
++                    NextestConfig::DEFAULT_MIRI_PROFILE
++                } else {
++                    NextestConfig::DEFAULT_PROFILE
++                }
++            });
++            let profile = config
++                .profile(profile_name)
++                .map_err(ExpectedError::profile_not_found)?;
++            let store_dir = profile.store_dir();
++            std::fs::create_dir_all(store_dir).map_err(|err| ExpectedError::StoreDirCreateError {
++                store_dir: store_dir.to_owned(),
++                err,
++            })?;
++            Ok(profile)
++        }
+
+         …
+     }
+
+     #[derive(Debug)]
+     struct App {
+         base: BaseApp,
+         build_filter: TestBuildFilter,
+     }
+
+     impl App {
+-        fn load_profile<'cfg>(
+-            &self,
+-            profile_name: Option<&str>,
+-            config: &'cfg NextestConfig,
+-        ) -> Result<NextestProfile<'cfg, PreBuildPlatform>> {
+-            let profile_name = profile_name.unwrap_or_else(|| {
+-                // The "official" way to detect a miri environment is with MIRI_SYSROOT.
+-                // https://github.com/rust-lang/miri/pull/2398#issuecomment-1190747685
+-                if std::env::var_os("MIRI_SYSROOT").is_some() {
+-                    NextestConfig::DEFAULT_MIRI_PROFILE
+-                } else {
+-                    NextestConfig::DEFAULT_PROFILE
+-                }
+-            });
+-            let profile = config
+-                .profile(profile_name)
+-                .map_err(ExpectedError::profile_not_found)?;
+-            let store_dir = profile.store_dir();
+-            std::fs::create_dir_all(store_dir).map_err(|err| ExpectedError::StoreDirCreateError {
+-                store_dir: store_dir.to_owned(),
+-                err,
+-            })?;
+-            Ok(profile)
+-        }
+
+         fn exec_show_test_groups(
+             &self,
+             profile_name: Option<&str>,
+             show_default: bool,
+             groups: Vec<TestGroup>,
+             output_writer: &mut OutputWriter,
+         ) -> Result<()> {
+             let (_, config) = self.base.load_config()?;
+~            let profile = self.{+base.+}load_profile(profile_name, &config)?;
+
+             // Validate test groups before doing any other work.
+             let mode = if groups.is_empty() {
+                 ShowTestGroupsMode::All
+             } else {
+                 …
+             };
+             …
+         }
+
+         fn exec_run(
+             …
+         ) -> Result<()> {
+             let (version_only_config, config) = self.base.load_config()?;
+~            let profile = self.{+base.+}load_profile(profile_name, &config)?;
+
+             // Construct this here so that errors are reported before the build step.
+             let mut structured_reporter = structured::StructuredReporter::new();
+             …
+         }
+
+         …
+     }
+
+     …
+ }
+
+===integration-tests/tests/integration/main.rs
+ mod integration {
+-    #[test]
+-    fn test_run_from_archive() {
+-        set_env_vars();
+
+-        let custom_target_dir = Utf8TempDir::new().unwrap();
+-        let custom_target_path = custom_target_dir.path();
+-        let p = TempProject::new_custom_target_dir(custom_target_path).unwrap();
+
+-        let archive_file = p.temp_root().join("my-archive.tar.zst");
+
+-        // Write the archive to the archive_file above.
+-        _ = CargoNextestCli::new()
+-            .args([
+-                "--manifest-path",
+-                p.manifest_path().as_str(),
+-                "archive",
+-                "--archive-file",
+-                archive_file.as_str(),
+-                "--workspace",
+-                "--target-dir",
+-                p.target_dir().as_str(),
+-                "--all-targets",
+-            ])
+-            .output();
+
+-        // Remove the old source and target directories to ensure that any tests that refer to files within
+-        // it fail.
+-        std::fs::remove_dir_all(p.workspace_root()).unwrap();
+-        std::fs::remove_dir_all(p.target_dir()).unwrap();
+
+-        let p2 = TempProject::new().unwrap();
+
+-        let output = CargoNextestCli::new()
+-            .args([
+-                "run",
+-                "--archive-file",
+-                archive_file.as_str(),
+-                "--workspace-remap",
+-                p2.workspace_root().as_str(),
+-            ])
+-            .unchecked(true)
+-            .output();
+
+-        assert_eq!(
+-            output.exit_code,
+-            Some(NextestExitCode::TEST_RUN_FAILED),
+-            "correct exit code for command\n{output}"
+-        );
+-        check_run_output(&output.stderr, true);
+-    }
+
++    #[test]
++    fn test_run_from_archive_with_no_includes() {
++        set_env_vars();
+
++        let (_p1, archive_file) = create_archive("");
++        let (_p2, extracted_target) = run_archive(&archive_file);
+
++        let expected_path = extracted_target
++            .join("application-data")
++            .join("foo")
++            .join("bar")
++            .join("some_file.txt");
+
++        assert!(
++            !Utf8Path::new(&expected_path)
++                .join("application-data")
++                .exists(),
++            "stray files must not be included in the archive"
++        );
++    }
+
++    #[test]
++    fn test_run_from_archive_with_includes() {
++        set_env_vars();
+
++        let config = r#"
++    [profile.default]
++    archive-include = [
++        { path = "application-data", relative-to = "target" },
++        { path = "file_that_does_not_exist.txt", relative-to = "target" },
++    ]"#;
++        let (_p1, archive_file) = create_archive(config);
++        let (_p2, extracted_target) = run_archive(&archive_file);
+
++        let expected_path = extracted_target
++            .join("application-data")
++            .join("foo")
++            .join("bar")
++            .join("some_file.txt");
+
++        let contents = std::fs::read_to_string(expected_path).expect("extra file written to archive");
++        assert_eq!(contents, "a test string");
++    }
+
++    fn create_archive(config_contents: &str) -> (TempProject, Utf8PathBuf) {
++        let custom_target_dir = Utf8TempDir::new().unwrap();
++        let custom_target_path = custom_target_dir.path();
++        let p = TempProject::new_custom_target_dir(custom_target_path).unwrap();
+
++        let config_path = p.workspace_root().join(".config/nextest.toml");
++        std::fs::write(config_path, config_contents).unwrap();
+
++        // setup extra file to include
++        let test_dir = p
++            .target_dir()
++            .join("application-data")
++            .join("foo")
++            .join("bar");
++        let test_file = test_dir.join("some_file.txt");
++        std::fs::create_dir_all(test_dir).unwrap();
++        std::fs::write(test_file, "a test string").unwrap();
+
++        let archive_file = p.temp_root().join("my-archive.tar.zst");
+
++        // Write the archive to the archive_file above.
++        _ = CargoNextestCli::new()
++            .args([
++                "--manifest-path",
++                p.manifest_path().as_str(),
++                "archive",
++                "--archive-file",
++                archive_file.as_str(),
++                "--workspace",
++                "--target-dir",
++                p.target_dir().as_str(),
++                "--all-targets",
++            ])
++            .output();
+
++        // Remove the old source and target directories to ensure that any tests that refer to files within
++        // it fail.
++        std::fs::remove_dir_all(p.workspace_root()).unwrap();
++        std::fs::remove_dir_all(p.target_dir()).unwrap();
+
++        // project is included in return value to keep tempdirs alive
++        (p, archive_file)
++    }
+
++    fn run_archive(archive_file: &Utf8Path) -> (TempProject, Utf8PathBuf) {
++        let p2 = TempProject::new().unwrap();
++        let extract_to = p2.workspace_root().join("extract_to");
++        std::fs::create_dir_all(&extract_to).unwrap();
+
++        let output = CargoNextestCli::new()
++            .args([
++                "run",
++                "--archive-file",
++                archive_file.as_str(),
++                "--workspace-remap",
++                p2.workspace_root().as_str(),
++                "--extract-to",
++                extract_to.as_str(),
++            ])
++            .unchecked(true)
++            .output();
+
++        assert_eq!(
++            output.exit_code,
++            Some(NextestExitCode::TEST_RUN_FAILED),
++            "correct exit code for command\n{output}"
++        );
++        check_run_output(&output.stderr, true);
+
++        // project is included in return value to keep tempdirs alive
++        (p2, extract_to.join("target"))
++    }
+
+     …
+ }
+
+===nextest-runner/default-config.toml
+ …
+ # See <https://nexte.st/book/leaky-tests> for more information.
+ leak-timeout = "100ms"
+
++# `nextest archive` automatically includes any build output required by a standard build.
++# However sometimes extra non-standard files are required.
++# To address this "archive-include" specifies additional paths that will be included in the archive.
++archive-include = [
++    # Examples:
++    #
++    # { path = "application-data", relative-to = "target" },
++    # { path = "data-from-some-dependency/file.txt", relative-to = "target" },
++    #
++    # In the above example:
++    # * the directory and its contents at "target/application-data" will be included recursively in the archive.
++    # * the file "target/data-from-some-dependency/file.txt" will be included in the archive.
++]
+
+ [profile.default.junit]
+ # Output a JUnit report into the given file inside 'store.dir/<profile-name>'.
+ # If unspecified, JUnit is not written out.
+ …
+
+===nextest-runner/src/config/archive_include.rs
++mod nextest_runner::config::archive_include {
++    // Copyright (c) The nextest Contributors
++    // SPDX-License-Identifier: MIT OR Apache-2.0
+
++    /// Type for the archive-include key.
++    ///
++    /// # Notes
++    ///
++    /// This is `deny_unknown_fields` because if we take additional arguments in the future, they're
++    /// likely to change semantics in an incompatible way.
++    #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
++    #[serde(rename_all = "kebab-case", deny_unknown_fields)]
++    pub struct ArchiveInclude {
++        pub(crate) path: Utf8PathBuf,
++        pub(crate) relative_to: ArchiveRelativeTo,
++    }
+
++    /// Defines the base of the path
++    #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
++    #[serde(rename_all = "kebab-case")]
++    pub enum ArchiveRelativeTo {
++        /// Path starts at the target directory
++        Target,
++        // TODO: add support for profile relative
++        //TargetProfile,
++    }
+
++    #[cfg(test)]
++    mod tests {
++        use super::*;
++        use crate::{
++            config::{
++                test_helpers::{build_platforms, temp_workspace},
++                NextestConfig,
++            },
++            errors::ConfigParseErrorKind,
++        };
++        use camino::Utf8Path;
++        use camino_tempfile::tempdir;
++        use config::ConfigError;
++        use indoc::indoc;
++        use test_case::test_case;
+
++        #[test]
++        fn parse_valid() {
++            let config_contents = indoc! {r#"
++                [profile.default]
++                archive-include = [
++                    { path = "foo", relative-to = "target" },
++                    { path = "bar", relative-to = "target" },
++                ]
+
++                [profile.profile1]
++                archive-include = [
++                    { path = "baz", relative-to = "target" },
++                ]
+
++                [profile.profile2]
++                archive-include = []
+
++                [profile.profile3]
++            "#};
+
++            let workspace_dir = tempdir().unwrap();
+
++            let graph = temp_workspace(workspace_dir.path(), config_contents);
+
++            let config = NextestConfig::from_sources(
++                graph.workspace().root(),
++                &graph,
++                None,
++                [],
++                &Default::default(),
++            )
++            .expect("config is valid");
++            assert_eq!(
++                config
++                    .profile("default")
++                    .expect("default profile exists")
++                    .apply_build_platforms(&build_platforms())
++                    .archive_include(),
++                &vec![
++                    ArchiveInclude {
++                        path: "foo".into(),
++                        relative_to: ArchiveRelativeTo::Target
++                    },
++                    ArchiveInclude {
++                        path: "bar".into(),
++                        relative_to: ArchiveRelativeTo::Target
++                    }
++                ],
++                "default matches"
++            );
+
++            assert_eq!(
++                config
++                    .profile("profile1")
++                    .expect("profile exists")
++                    .apply_build_platforms(&build_platforms())
++                    .archive_include(),
++                &vec![ArchiveInclude {
++                    path: "baz".into(),
++                    relative_to: ArchiveRelativeTo::Target
++                }],
++                "profile1 matches"
++            );
+
++            assert_eq!(
++                config
++                    .profile("profile2")
++                    .expect("default profile exists")
++                    .apply_build_platforms(&build_platforms())
++                    .archive_include(),
++                &vec![],
++                "profile2 matches"
++            );
+
++            assert_eq!(
++                config
++                    .profile("profile3")
++                    .expect("default profile exists")
++                    .apply_build_platforms(&build_platforms())
++                    .archive_include(),
++                &vec![
++                    ArchiveInclude {
++                        path: "foo".into(),
++                        relative_to: ArchiveRelativeTo::Target
++                    },
++                    ArchiveInclude {
++                        path: "bar".into(),
++                        relative_to: ArchiveRelativeTo::Target
++                    }
++                ],
++                "profile3 matches"
++            );
++        }
+
++        #[test_case(
++            indoc!{r#"
++                [profile.default]
++                archive-include = { path = "foo", relative-to = "target" }
++            "#},
++            r#"invalid type: map, expected a sequence"#
++            ; "missing list")]
++        #[test_case(
++            indoc!{r#"
++                [profile.default]
++                archive-include = [
++                    { path = "foo" }
++                ]
++            "#},
++            r#"missing field `relative-to`"#
++            ; "missing relative-to")]
++        #[test_case(
++            indoc!{r#"
++                [profile.default]
++                archive-include = [
++                    { path = "bar", relative-to = "unknown" }
++                ]
++            "#},
++            r#"enum ArchiveRelativeTo does not have variant constructor unknown"#
++            ; "invalid relative-to")]
++        fn parse_invalid(config_contents: &str, expected_message: &str) {
++            let workspace_dir = tempdir().unwrap();
++            let workspace_path: &Utf8Path = workspace_dir.path();
+
++            let graph = temp_workspace(workspace_path, config_contents);
+
++            let config_err = NextestConfig::from_sources(
++                graph.workspace().root(),
++                &graph,
++                None,
++                [],
++                &Default::default(),
++            )
++            .expect_err("config expected to be invalid");
+
++            let message = match config_err.kind() {
++                ConfigParseErrorKind::DeserializeError(path_error) => match path_error.inner() {
++                    ConfigError::Message(message) => message,
++                    other => {
++                        panic!("for config error {config_err:?}, expected ConfigError::Message for inner error {other:?}");
++                    }
++                },
++                other => {
++                    panic!(
++                        "for config error {other:?}, expected ConfigParseErrorKind::DeserializeError"
++                    );
++                }
++            };
+
++            assert!(
++                message.contains(expected_message),
++                "expected message: {expected_message}\nactual message: {message}"
++            );
++        }
++    }
+
+     …
++}
+
+===nextest-runner/src/config/config_impl.rs
+ mod nextest_runner::config::config_impl {
+     /// A configuration profile for nextest. Contains most configuration used by the nextest runner.
+     ///
+     /// Returned by [`NextestConfig::profile`].
+     #[derive(Clone, Debug)]
+     pub struct NextestProfile<'cfg, State = FinalConfig> {
+         name: String,
+         store_dir: Utf8PathBuf,
+         default_profile: &'cfg DefaultProfileImpl,
+         custom_profile: Option<&'cfg CustomProfileImpl>,
+         test_groups: &'cfg BTreeMap<CustomTestGroup, TestGroupConfig>,
+         // This is ordered because the scripts are used in the order they're defined.
+         scripts: &'cfg IndexMap<ScriptId, ScriptConfig>,
+         pub(super) compiled_data: CompiledData<State>,
+     }
+
+     impl<'cfg> NextestProfile<'cfg, FinalConfig> {
++        /// Returns the archive-include config for this profile.
++        pub fn archive_include(&self) -> &[ArchiveInclude] {
++            self.custom_profile
++                .and_then(|profile| profile.archive_include.as_ref())
++                .unwrap_or(&self.default_profile.archive_include)
++        }
+
+         …
+     }
+
+     #[derive(Clone, Debug)]
+     pub(super) struct DefaultProfileImpl {
+         test_threads: TestThreads,
+         threads_required: ThreadsRequired,
+         retries: RetryPolicy,
+         status_level: StatusLevel,
+         final_status_level: FinalStatusLevel,
+         failure_output: TestOutputDisplay,
+         …
+         overrides: Vec<DeserializedOverride>,
+         scripts: Vec<DeserializedProfileScriptConfig>,
+         junit: DefaultJunitImpl,
++        archive_include: Vec<ArchiveInclude>,
+     }
+
+     impl DefaultProfileImpl {
+         fn new(p: CustomProfileImpl) -> Self {
+             Self {
+                 …
+                 junit: DefaultJunitImpl {
+                     …
+                 },
++                archive_include: p
++                    .archive_include
++                    .expect("archive_include present in default profile"),
+             }
+         }
+
+         …
+     }
+
+     #[derive(Clone, Debug, Deserialize)]
+     #[serde(rename_all = "kebab-case")]
+     pub(super) struct CustomProfileImpl {
+         #[serde(default, deserialize_with = "super::deserialize_retry_policy")]
+         retries: Option<RetryPolicy>,
+         #[serde(default)]
+         test_threads: Option<TestThreads>,
+         #[serde(default)]
+         threads_required: Option<ThreadsRequired>,
+         #[serde(default)]
+         status_level: Option<StatusLevel>,
+         #[serde(default)]
+         final_status_level: Option<FinalStatusLevel>,
+         #[serde(default)]
+         failure_output: Option<TestOutputDisplay>,
+         …
+         #[serde(default)]
+         overrides: Vec<DeserializedOverride>,
+         #[serde(default)]
+         scripts: Vec<DeserializedProfileScriptConfig>,
+         #[serde(default)]
+         junit: JunitImpl,
++        #[serde(default)]
++        archive_include: Option<Vec<ArchiveInclude>>,
+     }
+
+     …
+ }
+
+===nextest-runner/src/config/mod.rs
+ mod nextest_runner::config {
++    mod archive_include;
+
++    pub use archive_include::*;
+     pub use config_impl::*;
+     pub use identifier::*;
+     pub use nextest_version::*;
+     …
+
+     …
+ }
+
+===nextest-runner/src/reuse_build/archiver.rs
+ mod nextest_runner::reuse_build::archiver {
+     /// Archives test binaries along with metadata to the given file.
+     ///
+     /// The output file is a Zstandard-compressed tarball (`.tar.zst`).
++    #[allow(clippy::too_many_arguments)]
+     pub fn archive_to_file<'a, F>(
++        profile: NextestProfile<'_, FinalConfig>,
+         binary_list: &'a BinaryList,
+         cargo_metadata: &'a str,
+         path_mapper: &'a PathMapper,
+         …
+     ) -> Result<(), ArchiveCreateError>
+     where
+         F: FnMut(ArchiveEvent<'a>) -> io::Result<()>,
+     {
+         …
+         let file_count = file
+             .write(|file| {
+                 …
+                 // Write out the archive.
+                 let archiver = Archiver::new(
++                    &profile,
+                     binary_list,
+                     cargo_metadata,
+                     path_mapper,
+                     format,
+                     zstd_level,
+                     file,
+                 )?;
+                 let (_, file_count) = archiver.archive()?;
+                 Ok(file_count)
+             })
+             .map_err(|err| match err {
+                 atomicwrites::Error::Internal(err) => ArchiveCreateError::OutputArchiveIo(err),
+                 atomicwrites::Error::User(err) => err,
+             })?;
+         …
+     }
+
+     struct Archiver<'a, W: Write> {
+         binary_list: &'a BinaryList,
+         cargo_metadata: &'a str,
+         path_mapper: &'a PathMapper,
+         builder: tar::Builder<Encoder<'static, BufWriter<W>>>,
+         unix_timestamp: u64,
+         added_files: HashSet<Utf8PathBuf>,
++        archive_include: &'a [ArchiveInclude],
+     }
+
+     impl<'a, W: Write> Archiver<'a, W> {
++        #[allow(clippy::too_many_arguments)]
+         fn new(
++            profile: &'a NextestProfile<'_, FinalConfig>,
+             binary_list: &'a BinaryList,
+             cargo_metadata: &'a str,
+             path_mapper: &'a PathMapper,
+             format: ArchiveFormat,
+             compression_level: i32,
+             writer: W,
+         ) -> Result<Self, ArchiveCreateError> {
+             …
+             Ok(Self {
+                 binary_list,
+                 cargo_metadata,
+                 path_mapper,
+                 builder,
+                 unix_timestamp,
+                 added_files: HashSet::new(),
++                archive_include: profile.archive_include(),
+             })
+         }
+
+         fn archive(mut self) -> Result<(W, usize), ArchiveCreateError> {
+             …
+             self.append_from_memory(BINARIES_METADATA_FILE_NAME, &binaries_metadata)?;
+
+             self.append_from_memory(CARGO_METADATA_FILE_NAME, self.cargo_metadata)?;
+
+-            // Write all discovered binaries into the archive.
+             let target_dir = &self.binary_list.rust_build_meta.target_directory;
+
++            // Check that all archive-include paths exist.
++            let archive_include_paths: Vec<_> = self
++                .archive_include
++                .iter()
++                .filter_map(|include| {
++                    let src_path = target_dir.join(&include.path);
++                    let src_path = self.path_mapper.map_binary(src_path);
+
++                    if src_path.exists() {
++                        Some((include, src_path))
++                    } else {
++                        log::debug!(
++                            target: "nextest-runner",
++                            "archive-include path `{}` does not exist, ignoring",
++                            include.path
++                        );
++                        None
++                    }
++                })
++                .collect();
+
++            // Write all discovered binaries into the archive.
+             for binary in &self.binary_list.rust_binaries {
+                 …
+                 let rel_path = convert_rel_path_to_forward_slash(&rel_path);
+
+~                self.[-append_path-]{+append_file+}(&binary.path, &rel_path)?;
+             }
+             for non_test_binary in self
+                 .binary_list
+                 .rust_build_meta
+                 .non_test_binaries
+                 .iter()
+                 .flat_map(|(_, binaries)| binaries)
+             {
+                 …
+                 let src_path = self.path_mapper.map_binary(src_path);
+
+                 let rel_path = Utf8Path::new("target").join(&non_test_binary.path);
+                 let rel_path = convert_rel_path_to_forward_slash(&rel_path);
+
+~                self.[-append_path-]{+append_file+}(&src_path, &rel_path)?;
+             }
+             …
+             // Write linked paths to the archive.
+             for (linked_path, requested_by) in &self.binary_list.rust_build_meta.linked_paths {
+                 …
+             }
+
+-            // TODO: add extra files.
++            // Also include archived paths.
++            for (include, src_path) in archive_include_paths {
++                let rel_path = Utf8Path::new("target").join(&include.path);
++                let rel_path = convert_rel_path_to_forward_slash(&rel_path);
+
++                if src_path.exists() {
++                    self.append_path_recursive(&rel_path, &src_path)?;
++                }
++            }
+
+             // Finish writing the archive.
+             let encoder = self
+                 .builder
+                 .into_inner()
+                 .map_err(ArchiveCreateError::OutputArchiveIo)?;
+             …
+         }
+
++        fn append_path_recursive(
++            &mut self,
++            rel_path: &Utf8Path,
++            src_path: &Utf8Path,
++        ) -> Result<(), ArchiveCreateError> {
++            let entries =
++                src_path
++                    .read_dir_utf8()
++                    .map_err(|error| ArchiveCreateError::InputFileRead {
++                        path: src_path.to_owned(),
++                        is_dir: Some(true),
++                        error,
++                    })?;
++            for entry in entries {
++                let entry = entry.map_err(|error| ArchiveCreateError::DirEntryRead {
++                    path: src_path.to_owned(),
++                    error,
++                })?;
++                // In case of a symlink pointing to a directory, entry.file_type.is_dir() is false, but
++                // src.is_dir() will return true. We want to use entry.file_type.is_dir().
++                let src = entry.path();
++                let file_type =
++                    entry
++                        .file_type()
++                        .map_err(|error| ArchiveCreateError::InputFileRead {
++                            path: src.to_owned(),
++                            is_dir: None,
++                            error,
++                        })?;
++                if file_type.is_dir() {
++                    self.append_path_recursive(&rel_path.join(entry.file_name()), entry.path())?;
++                } else {
++                    let dest = rel_path_join(rel_path, entry.file_name().as_ref());
++                    self.append_file(src, &dest)?;
++                }
++            }
+
++            Ok(())
++        }
+
+         fn append_dir_one_level(
+             &mut self,
+             rel_path: &Utf8Path,
+             src_path: &Utf8Path,
+         ) -> Result<(), ArchiveCreateError> {
+             …
+             for entry in entries {
+                 …
+                 if !file_type.is_dir() {
+                     let dest = rel_path_join(rel_path, entry.file_name().as_ref());
+~                    self.[-append_path-]{+append_file+}(src, &dest)?;
+                 }
+             }
+
+             Ok(())
+         }
+
+-        fn append_path(&mut self, src: &Utf8Path, dest: &Utf8Path) -> Result<(), ArchiveCreateError> {
+-            // Check added_files to ensure we aren't adding duplicate files.
+-            if !self.added_files.contains(dest) {
+-                self.builder
+-                    .append_path_with_name(src, dest)
+-                    .map_err(|error| ArchiveCreateError::InputFileRead {
+-                        path: src.to_owned(),
+-                        is_dir: Some(false),
+-                        error,
+-                    })?;
+-                self.added_files.insert(dest.into());
+-            }
+-            Ok(())
+-        }
+
++        fn append_file(&mut self, src: &Utf8Path, dest: &Utf8Path) -> Result<(), ArchiveCreateError> {
++            // Check added_files to ensure we aren't adding duplicate files.
++            if !self.added_files.contains(dest) {
++                self.builder
++                    .append_path_with_name(src, dest)
++                    .map_err(|error| ArchiveCreateError::InputFileRead {
++                        path: src.to_owned(),
++                        is_dir: Some(false),
++                        error,
++                    })?;
++                self.added_files.insert(dest.into());
++            }
++            Ok(())
++        }
+
+         …
+     }
+
+     …
+ }
