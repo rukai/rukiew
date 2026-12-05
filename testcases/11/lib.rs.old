@@ -1,0 +1,33 @@
+pub fn checkout(prices: &[u64], coupon: Option<u64>, express: bool) -> u64 {
+    let subtotal: u64 = prices
+        .iter()
+        .copied()
+        .filter(|price| *price > 0)
+        .sum();
+    let discount = match coupon {
+        Some(amount) if amount < subtotal => amount,
+        Some(_) => subtotal,
+        None => 0,
+    };
+    let mut total = subtotal - discount;
+    if express {
+        total += 1500;
+    }
+    let points = total / 100;
+    let bonus = if express { points * 2 } else { points };
+    let shipping = if total < 1000 {
+        500
+    } else if total < 5000 {
+        250
+    } else {
+        0
+    };
+    let charged = total + shipping;
+    let rounded = charged
+        .div_ceil(100)
+        .saturating_mul(100)
+        .max(100);
+    let reward = bonus.min(rounded / 2);
+    debug_assert!(reward <= rounded);
+    rounded - reward
+}

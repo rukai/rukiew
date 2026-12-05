@@ -1,0 +1,22 @@
+pub const MAX: u32 = 10;
+pub const MIN: u32 = 1;
+
+pub type Name = String;
+pub type Id = u32;
+
+pub struct User {
+    pub name: Name,
+    pub id: Id,
+    pub age: u32,
+}
+
+pub enum Role {
+    Member,
+    Admin,
+    Guest,
+}
+
+pub fn log_range() {
+    println!("max {MAX}");
+    println!("min {MIN}");
+}

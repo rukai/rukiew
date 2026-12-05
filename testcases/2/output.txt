@@ -8,14 +8,14 @@
      >>> due to the rename this is not displayed as a diff of `describe`, instead it shows up as a different chunk
      >>> we could add a heuristic (place in file + similarity) to search for renamed functions to diff, but not in the MVP
 -    fn describe_legacy(&self) -> String {
--       let name = &self.name;
--       let age = &self.age;
--       format!("this persons name is {name}, they are {age} years old")
--   }
+-        let name = &self.name;
+-        let age = &self.age;
+-        format!("this persons name is {name}, they are {age} years old")
+-    }
 
 +    fn describe(&self) -> String {
-+       let name = &self.name;
-+       let age = &self.age;
-+       format!("{name} is {age} years old")
-+   }
++        let name = &self.name;
++        let age = &self.age;
++        format!("{name} is {age} years old")
++    }
  }

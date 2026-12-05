@@ -1,0 +1,33 @@
+===lib.rs
+>>> constants are ordered, so a move is shown as a removal at the old position and an addition at the new position
+-pub const MIN: u32 = 1;
+ pub const MAX: u32 = 10;
++pub const MIN: u32 = 1;
+
+>>> type aliases are ordered
+-pub type Id = u32;
+ pub type Name = String;
++pub type Id = u32;
+
+>>> struct fields are ordered, field order affects drop order, derives and repr(C) layout
+ pub struct User {
+-    pub id: Id,
+     pub name: Name,
++    pub id: Id,
+     pub age: u32,
+ }
+
+>>> enum variants are ordered, variant order affects discriminants and derives
+ pub enum Role {
+-    Admin,
+     Member,
++    Admin,
+     Guest,
+ }
+
+>>> statements in a function implementation are ordered
+ pub fn log_range() {
+-    println!("min {MIN}");
+     println!("max {MAX}");
++    println!("min {MIN}");
+ }

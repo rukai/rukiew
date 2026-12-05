@@ -1,0 +1,28 @@
+===lib.rs
+ pub fn checkout(prices: &[u64], coupon: Option<u64>, express: bool) -> u64 {
+     >>> the closest statement fits in 3 lines, the next statement would go over 3 lines even with its contents elided, so context stops
+     …
+     let mut total = subtotal - discount;
++    debug_assert!(total <= subtotal);
+     >>> a block statement that fits within 3 lines is shown in full
+     if express {
+         total += 1500;
+     }
+     …
+     >>> the closest statement contains blocks and is over 3 lines, so the contents of each `{ .. }` are elided
+     >>> the parts outside the braces are kept, even though this goes over 3 lines
+     let shipping = if total < 1000 {
+         …
+     } else if total < 5000 {
+         …
+     } else {
+         …
+     };
+~    let charged = total + shipping{+ + 99+};
+     >>> the closest statement has no block, it is over 3 lines but is shown in full because a partial statement is meaningless
+     let rounded = charged
+         .div_ceil(100)
+         .saturating_mul(100)
+         .max(100);
+     …
+ }

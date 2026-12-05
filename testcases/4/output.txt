@@ -1,14 +1,11 @@
 ===lib.rs
->>> Do not show any module level `use` statements, except for glob imports and `pub use` re-exports, which are shown in an addition chunk as below
+>>> Do not show module level `use` statements, except for glob imports and `pub use` re-exports
 +use serde::*;
+>>> `use foo::Foo;` was also added but is hidden, use statements are ordered so an ellipsis marks its position
+ …
 >>> `pub use` is shown because it changes the public API of the module
 +pub use foo::Bar;
->>> display ellipsis if there are other use's in this module
-…
 
-===lib.rs
->>> display ellipsis if there are other constants before this one in the module
-…
+>>> constants are ordered, the preceding constant is within 6 lines of the change so it is shown as context
+ const BAR_OLD: i32 = 0;
 +const BAR: i32 = 1;
->>> display ellipsis if there are other constants after this one in the module
-…

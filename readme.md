@@ -56,6 +56,46 @@ Cargo.lock
     A removed element that is placed inline never gets a trailing separator, we must never produce something like `fn foo(blah: i32,)`.
 * Removed rows always come before added rows.
 
+### Ordering
+
+* Function, struct and enum definitions are unordered, this includes methods within an impl block.
+  Moving them is not a change, so an item that was only moved does not show up in the diff.
+  * Within an impl block, changed methods are shown first and unchanged methods are never shown.
+    A single `…` at the end of the impl block indicates that unchanged methods exist.
+* Constants, use statements and type aliases are ordered, relative to the other items of the same kind in the same module.
+* Function implementations, struct contents and enum contents are ordered.
+  This includes statements, match arms, struct fields and enum variants.
+* Moving an ordered element is shown as a removal at its old position and an addition at its new position.
+
+### Elision
+
+* Lines that must be displayed are:
+  * `~`, `+` and `-` lines
+  * lines that open or close a scope containing a changed line, such as a function signature, `match self {` or `}`
+* When more than 6 lines are between two lines that must be displayed, they are replaced with a single `…` line.
+  6 or fewer lines are shown in full.
+  * When eliding, context is kept next to each adjacent `~`, `+` or `-` line, and only the remaining lines are replaced with `…`.
+    * Context is made of whole statements, a partial statement is meaningless.
+      `for`, `loop`, `while`, `if` and `match` count as a single statement, as does a match arm.
+    * Statements are taken from the same block as the changed line, closest first, as long as they fit within 3 lines.
+      Context stops at the first statement that does not fit.
+    * At least one statement is always kept, even if it is over 3 lines.
+      If that statement contains blocks, such as a `for` or `let x = match y {`, the contents of each `{ .. }` are replaced with a `…` line.
+      Everything outside the braces is still shown, such as the `for` header and each `} else {`.
+      Otherwise it is shown in full.
+    * An end of the gap that is a scope line, such as `}` or `match self {`, gets no context.
+  * The start and end of an ordered list of module level items, such as constants, count as lines that must be displayed.
+  * Lines are counted in the new layout, blank lines included.
+* Struct fields and enum variants use their own elision rule instead of the 6 line rule.
+  This applies whether the struct or enum is changed or only included as context.
+  * The first 6 fields/variants are always shown.
+  * Every `~`, `+` or `-` field/variant is shown, along with the 3 fields/variants on each side of it.
+  * Every other field/variant is elided, each consecutive run of them is replaced with a single `…` line.
+    A run must be at least 2 fields/variants long to be elided, a run of 1 is shown instead.
+* A `…` line has the ` ` prefix and is indented to match the first line it replaces.
+* Module level `use` statements are never shown, except glob imports and `pub use` re-exports.
+  Because use statements are ordered, a hidden use statement next to a shown one is marked with `…`.
+
 ## Stages
 
 Planned stages of development, currently none of this is complete.
@@ -146,6 +186,9 @@ Each line of output starts with a single character prefix:
 * `+` an entirely added line
 * `-` an entirely removed line
 * `~` a line that mixes unchanged code with added and/or removed code
+
+A blank line has no prefix.
+Each file appears under a single `===path` header, and chunks within a file are separated by a blank line.
 
 Within a `~` line, the exact removed and added spans are marked in the style of `git diff --word-diff`: `[-removed-]` and `{+added+}`.
 Lines that are entirely added or removed are not marked, the `+`/`-` prefix is enough.

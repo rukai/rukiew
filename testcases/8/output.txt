@@ -6,10 +6,14 @@
      max_total: u64,
 -    verbose: bool,
  ) -> Vec<String> {
-     …
+     let mut results = Vec::new();
 ~    for order in orders{+.iter().filter(|order| !order.items.is_empty())+} {
-         >>> `subtotal` was only reflowed, so it is hidden
-         …
+         >>> `subtotal` was only reflowed, so it is shown unmarked in its new layout
+         let subtotal: u64 = order
+             .items
+             .iter()
+             .map(|(_, qty, price)| *qty as u64 * price)
+             .sum();
 +        let shipping = if order.express { 1500 } else { 0 };
          >>> only `let discount =` and `;` are unchanged, so the whole statement is shown as a removal followed by an addition
          >>> a removed scope has no new layout to follow, so it keeps its old layout
@@ -52,7 +56,7 @@
              total,
 +            lines.join(", ")
          );
-         …
+         results.push(summary);
      }
-     …
+     results
  }

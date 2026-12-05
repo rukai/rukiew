@@ -4,7 +4,18 @@ enum KeyboardKey {
     C,
     D,
     E,
-    F
+    F,
+    G,
+    H,
+    I,
+    J,
+    K,
+    L,
+    M,
+    N,
+    O,
+    P,
+    Q
 }
 
 impl KeyboardKey {
@@ -12,10 +23,21 @@ impl KeyboardKey {
         match self {
             KeyboardKey::A => println!("a"),
             KeyboardKey::B => println!("b"),
-            KeyboardKey::C => println!("c"),
-            KeyboardKey::D => println!("c"),
+            KeyboardKey::C => println!("see"),
+            KeyboardKey::D => println!("d"),
             KeyboardKey::E => println!("e"),
             KeyboardKey::F => println!("f"),
+            KeyboardKey::G => println!("g"),
+            KeyboardKey::H => println!("h"),
+            KeyboardKey::I => println!("i"),
+            KeyboardKey::J => println!("j"),
+            KeyboardKey::K => println!("j"),
+            KeyboardKey::L => println!("l"),
+            KeyboardKey::M => println!("m"),
+            KeyboardKey::N => println!("n"),
+            KeyboardKey::O => println!("o"),
+            KeyboardKey::P => println!("p"),
+            KeyboardKey::Q => println!("q"),
         }
     }
 
@@ -30,8 +52,11 @@ impl KeyboardKey {
                 if bar == 30 {
                     println!("30!");
                 }
+                if bar == 35 {
+                    println!("35!");
+                }
                 if bar == 40 {
-                    for i in 0..10 {
+                    for _ in 0..10 {
                         println!("something strange {foo}");
                     }
                 }

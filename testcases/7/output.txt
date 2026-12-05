@@ -15,5 +15,9 @@
          .collect();
      >>> this was three lines in the old version, it is shown on one line to match the new layout
 ~    let in_range = total > min && total < max[- && !names.is_empty()-];
-     …
+     if in_range {
+         names.join(", ")
+     } else {
+         String::new()
+     }
  }
