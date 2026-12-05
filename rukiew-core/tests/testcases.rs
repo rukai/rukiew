@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use libtest_mimic::{Arguments, Failed, Trial};
-use rukiew::Revision;
+use rukiew_core::Revision;
 
 /// The name of the repository root directory that every test case pretends to be.
 const REPO_NAME: &str = "example";
@@ -66,8 +66,8 @@ fn run_case(dir: &Path) -> Result<(), Failed> {
     }
     let expected = expected.ok_or("test case has no output.txt")?;
 
-    let review = rukiew::diff(REPO_NAME, &old, &new);
-    let actual = rukiew::text::render(&review);
+    let review = rukiew_core::diff(REPO_NAME, &old, &new);
+    let actual = rukiew_core::text::render(&review);
 
     if normalize(&actual) == normalize(&expected) {
         Ok(())

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::{Parser, ValueEnum};
-use rukiew::text::Style;
+use rukiew_core::text::Style;
 
 #[derive(Clone, Copy, ValueEnum)]
 enum Color {
@@ -39,16 +39,16 @@ fn main() -> Result<()> {
 
     let base = match args.base {
         Some(base) => base,
-        None => rukiew::git::default_base(&args.repo)?,
+        None => rukiew_core::git::default_base(&args.repo)?,
     };
-    let old = rukiew::git::load_revision(&args.repo, &base)?;
+    let old = rukiew_core::git::load_revision(&args.repo, &base)?;
     let new = if args.committed {
-        rukiew::git::load_revision(&args.repo, "HEAD")?
+        rukiew_core::git::load_revision(&args.repo, "HEAD")?
     } else {
-        rukiew::git::load_working_tree(&args.repo)?
+        rukiew_core::git::load_working_tree(&args.repo)?
     };
 
-    let review = rukiew::diff(&rukiew::git::repo_name(&args.repo)?, &old, &new);
+    let review = rukiew_core::diff(&rukiew_core::git::repo_name(&args.repo)?, &old, &new);
     let mut stdout = std::io::stdout().lock();
     let color = match args.color {
         Color::Always => true,
@@ -58,8 +58,8 @@ fn main() -> Result<()> {
         }
     };
     let style = if color { Style::Ansi } else { Style::Plain };
-    match stdout.write_all(rukiew::text::render_styled(&review, style).as_bytes()) {
-        // the reader went away, such as `rukiew | head`
+    match stdout.write_all(rukiew_core::text::render_styled(&review, style).as_bytes()) {
+        // the reader went away, such as `rukiew-cli | head`
         Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
         result => Ok(result?),
     }

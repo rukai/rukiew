@@ -7,9 +7,9 @@ Well, thats the plan anyway, currently it only has a basic CLI
 ## Installation
 
 ```shell
-# the web GUI, run `rukiew-gui` in a repository to open the review in your browser
-cargo install --git https://github.com/rukai/rukiew rukiew-gui
-# the CLI, run `rukiew` in a repository to print the review
+# the web GUI, run `rukiew` in a repository to open the review in your browser
+cargo install --git https://github.com/rukai/rukiew rukiew
+# the CLI, run `rukiew-cli` in a repository to print the review
 cargo install --git https://github.com/rukai/rukiew rukiew-cli
 ```
 

@@ -6,10 +6,10 @@ license.workspace = true
 description = "CLI for rukiew, diffs the current branch against main/master"
 
 [[bin]]
-name = "rukiew"
+name = "rukiew-cli"
 path = "src/main.rs"
 
 [dependencies]
-rukiew.workspace = true
+rukiew-core.workspace = true
 anyhow.workspace = true
 clap.workspace = true

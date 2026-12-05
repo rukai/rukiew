@@ -1,13 +1,13 @@
 //! Renders a [`Review`] as the HTML of the review page: the tree for the left pane and the main review area.
 //!
-//! The layout follows the textual format of [`rukiew::text`], with these differences:
+//! The layout follows the textual format of [`rukiew_core::text`], with these differences:
 //! * changes are marked by background color instead of `[- -]` and `{+ +}`
 //! * code is syntax highlighted
 //! * every `…` carries what it stands in for in a `<template>`, expanded by the page's script
 
 use std::fmt::Write;
 
-use rukiew::*;
+use rukiew_core::*;
 
 use crate::highlight::{Classes, Highlighter, syntax_for};
 

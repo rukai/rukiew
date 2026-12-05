@@ -342,8 +342,13 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 name = "rukiew"
 version = "0.1.0"
 dependencies = [
- "libtest-mimic",
- "thiserror",
+ "anyhow",
+ "clap",
+ "open",
+ "rukiew-core",
+ "syntect",
+ "tiny_http",
+ "two-face",
 ]
 
 [[package]]
@@ -352,20 +357,15 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "rukiew",
+ "rukiew-core",
 ]
 
 [[package]]
-name = "rukiew-gui"
+name = "rukiew-core"
 version = "0.1.0"
 dependencies = [
- "anyhow",
- "clap",
- "open",
- "rukiew",
- "syntect",
- "tiny_http",
- "two-face",
+ "libtest-mimic",
+ "thiserror",
 ]
 
 [[package]]

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use rukiew::git;
+use rukiew_core::git;
 
 struct TempRepo(PathBuf);
 
@@ -53,7 +53,7 @@ impl Drop for TempRepo {
     }
 }
 
-fn files(rev: &rukiew::Revision) -> Vec<(String, String)> {
+fn files(rev: &rukiew_core::Revision) -> Vec<(String, String)> {
     rev.files()
         .map(|(p, c)| (p.to_owned(), String::from_utf8_lossy(c).into_owned()))
         .collect()

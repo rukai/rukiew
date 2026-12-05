@@ -3,14 +3,13 @@ name = "rukiew"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
-description = "Structural diffing of Rust code for code review"
+description = "Web GUI for rukiew, reviews the current branch in the browser"
 
 [dependencies]
-thiserror.workspace = true
-
-[dev-dependencies]
-libtest-mimic.workspace = true
-
-[[test]]
-name = "testcases"
-harness = false
+rukiew-core.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+open = "5"
+syntect = { version = "5", default-features = false, features = ["parsing", "regex-fancy"] }
+tiny_http = "0.12"
+two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }

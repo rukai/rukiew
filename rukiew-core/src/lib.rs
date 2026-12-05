@@ -7,12 +7,12 @@
 //!
 //! ```no_run
 //! let repo = std::path::Path::new(".");
-//! let base = rukiew::git::default_base(repo)?;
-//! let old = rukiew::git::load_revision(repo, &base)?;
-//! let new = rukiew::git::load_revision(repo, "HEAD")?;
-//! let review = rukiew::diff(&rukiew::git::repo_name(repo)?, &old, &new);
-//! print!("{}", rukiew::text::render(&review));
-//! # Ok::<(), rukiew::git::GitError>(())
+//! let base = rukiew_core::git::default_base(repo)?;
+//! let old = rukiew_core::git::load_revision(repo, &base)?;
+//! let new = rukiew_core::git::load_revision(repo, "HEAD")?;
+//! let review = rukiew_core::diff(&rukiew_core::git::repo_name(repo)?, &old, &new);
+//! print!("{}", rukiew_core::text::render(&review));
+//! # Ok::<(), rukiew_core::git::GitError>(())
 //! ```
 
 mod elide;

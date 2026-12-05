@@ -44,7 +44,7 @@ const SCRIPT: &str = include_str!("app.js");
 fn main() -> Result<()> {
     let args = Args::parse();
     // fail early on a bad repository rather than on the first request
-    rukiew::git::repo_name(&args.repo)?;
+    rukiew_core::git::repo_name(&args.repo)?;
 
     let server = Server::http(("127.0.0.1", args.port))
         .map_err(|e| anyhow::anyhow!("failed to start the web server: {e}"))?;
@@ -88,16 +88,16 @@ fn review_page(args: &Args) -> Result<String> {
     let repo: &Path = &args.repo;
     let base = match &args.base {
         Some(base) => base.clone(),
-        None => rukiew::git::default_base(repo)?,
+        None => rukiew_core::git::default_base(repo)?,
     };
-    let old = rukiew::git::load_revision(repo, &base)?;
+    let old = rukiew_core::git::load_revision(repo, &base)?;
     let new = if args.committed {
-        rukiew::git::load_revision(repo, "HEAD")?
+        rukiew_core::git::load_revision(repo, "HEAD")?
     } else {
-        rukiew::git::load_working_tree(repo)?
+        rukiew_core::git::load_working_tree(repo)?
     };
-    let repo_name = rukiew::git::repo_name(repo)?;
-    let review = rukiew::diff(&repo_name, &old, &new);
+    let repo_name = rukiew_core::git::repo_name(repo)?;
+    let review = rukiew_core::diff(&repo_name, &old, &new);
     let page = html::render(&review);
 
     let against = if args.committed {
