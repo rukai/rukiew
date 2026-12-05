@@ -1,0 +1,83 @@
+===rukiew/src/tokendiff.rs
+ mod rukiew::tokendiff {
+     pub struct Differ<'a> {
+         pub o: &'a Source,
+         pub n: &'a Source,
+         pairs: Vec<(usize, usize, bool)>,
+         old_taken: Vec<usize>,
+         new_taken: Vec<usize>,
+         /// Old tokens that are not part of the comparison and must not be shown.
+         old_ignored: Vec<usize>,
+         /// New tokens that are shown as unchanged without being compared.
+         new_plain: Vec<usize>,
+     }
+
+     impl<'a> Differ<'a> {
+         fn similarity(&self, o: &Elem, n: &Elem) -> f64 {
+             if let (Some(a), Some(b)) = (elem_head(self.o, o), elem_head(self.n, n))
+                 && a == b
+             {
+                 return 1.0;
+             }
+             >>> real world example, from this repository: code extracted from `similarity` into the new `dice`
+             >>> is shown as removed and then added again, unchanged
++            // both all tokens and only the words must be similar: punctuation, such as the
++            // `( , , )` of every call, says little about similarity on its own
+             let ot = code_tokens(self.o, o);
+             let nt = code_tokens(self.n, n);
+-            if ot.is_empty() || nt.is_empty() {
+-                return 0.0;
+-            }
+-            let ot = &ot[..ot.len().min(300)];
+-            let nt = &nt[..nt.len().min(300)];
+-            let common = lcs(
+-                ot,
+-                nt,
+-                |a, b| self.o.key_text(*a) == self.n.key_text(*b),
+-                Tie::SkipOld,
+-            )
+-            .len();
+-            2.0 * common as f64 / (ot.len() + nt.len()) as f64
++            let words = |src: &Source, toks: &[usize]| -> Vec<usize> {
++                toks.iter()
++                    .copied()
++                    .filter(|t| {
++                        !matches!(
++                            src.tokens[*t].kind,
++                            TokKind::Punct | TokKind::Open(_) | TokKind::Close(_)
++                        )
++                    })
++                    .collect()
++            };
++            let ow = words(self.o, &ot);
++            let nw = words(self.n, &nt);
++            let all = self.dice(&ot, &nt);
++            if ow.is_empty() && nw.is_empty() {
++                all
++            } else {
++                all.min(self.dice(&ow, &nw))
++            }
+         }
+
++        /// The Dice similarity of two token sequences.
++        fn dice(&self, ot: &[usize], nt: &[usize]) -> f64 {
++            if ot.is_empty() || nt.is_empty() {
++                return 0.0;
++            }
++            let ot = &ot[..ot.len().min(300)];
++            let nt = &nt[..nt.len().min(300)];
++            let common = lcs(
++                ot,
++                nt,
++                |a, b| self.o.key_text(*a) == self.n.key_text(*b),
++                Tie::SkipOld,
++            )
++            .len();
++            2.0 * common as f64 / (ot.len() + nt.len()) as f64
++        }
+
+         …
+     }
+
+     …
+ }
