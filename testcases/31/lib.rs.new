@@ -1,0 +1,17 @@
+fn f() {
+    let mut writer = output_writer.stderr_writer();
+    archive_to_file(
+        profile,
+        &binary_list,
+        &self.cargo_metadata_json,
+        format,
+        |event| {
+            reporter.report_event(event, &mut writer)?;
+            writer.flush()
+        },
+    )
+    .map_err(|err| ExpectedError::ArchiveCreateError {
+        archive_file: output_file.to_owned(),
+        err,
+    })?;
+}

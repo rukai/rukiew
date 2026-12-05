@@ -430,10 +430,18 @@ impl<'a> Differ<'a> {
             self.match_equal_atoms(os[i], ns[j]);
         }
         for (or, nr) in gaps(&eq, os.len(), ns.len()) {
+            // the head is such as `.map_err(` or `foo(`, a group's contents are left out so a
+            // changed argument does not prevent pairing
             let head = |src: &Source, s: &[Atom]| -> String {
                 let mut key = String::new();
                 for a in s.iter().filter(|a| !is_comment(src, a)).take(2) {
-                    atom_key(src, a, &mut key);
+                    match a {
+                        Atom::Group(g) => {
+                            key.push_str(&format!("{:?}", g.delim));
+                            break;
+                        }
+                        a => atom_key(src, a, &mut key),
+                    }
                 }
                 key
             };

@@ -1,0 +1,19 @@
+===lib.rs
+ mod example {
+     fn f() {
+         let mut writer = output_writer.stderr_writer();
+         >>> a vertical method chain is diffed link by link, links are paired by how they start, such as `archive_to_file(`
+         >>> so a new argument in the first link is shown on its own, rather than replacing the whole link
+         archive_to_file(
++            profile,
+             &binary_list,
+             &self.cargo_metadata_json,
+             format,
+             …
+         )
+         .map_err(|err| ExpectedError::ArchiveCreateError {
+             archive_file: output_file.to_owned(),
+             err,
+         })?;
+     }
+ }

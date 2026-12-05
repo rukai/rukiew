@@ -192,36 +192,12 @@
 
              let mut reporter = ArchiveReporter::new(self.output.verbose);
              …
-             let mut writer = output_writer.stderr_writer();
--            archive_to_file(
--                &binary_list,
--                &self.cargo_metadata_json,
--                // Note that path_mapper is currently a no-op -- we don't support reusing builds for
--                // archive creation because it's too confusing.
--                &path_mapper,
--                format,
--                zstd_level,
--                output_file,
--                |event| {
--                    reporter.report_event(event, &mut writer)?;
--                    writer.flush()
--                },
--            )
-+            archive_to_file(
+             archive_to_file(
 +                profile,
-+                &binary_list,
-+                &self.cargo_metadata_json,
-+                // Note that path_mapper is currently a no-op -- we don't support reusing builds for
-+                // archive creation because it's too confusing.
-+                &path_mapper,
-+                format,
-+                zstd_level,
-+                output_file,
-+                |event| {
-+                    reporter.report_event(event, &mut writer)?;
-+                    writer.flush()
-+                },
-+            )
+                 &binary_list,
+                 &self.cargo_metadata_json,
+                 …
+             )
              .map_err(|err| ExpectedError::ArchiveCreateError {
                  archive_file: output_file.to_owned(),
                  err,
