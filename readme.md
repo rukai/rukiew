@@ -22,7 +22,7 @@ sudo apt install --reinstall --allow-downgrades -y ./target/debian/rukiew_0.1.0_
 ## web GUI
 
 The web GUI is the recommended experience.
-It runs locally on your machine, looks at your local repos and calls into the `gh` github CLI to fetch PR information from github.
+It runs locally on your machine, looks at your local repos and fetches PR information from github's API using the login of the `gh` github CLI, which it also uses to act on PRs.
 
 It supports basic diff and syntax highlighting of many languages, but rust support is special and will do structural level diffing to provide context from outer scopes.
 
