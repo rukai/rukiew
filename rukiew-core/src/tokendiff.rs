@@ -4,13 +4,14 @@
 //! (a string literal or comment that is shown with a word diff), or
 //! added/removed. Layout is decided later, from this matching.
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 use crate::lcs::{Tie, align, gaps, lcs};
 use crate::lexer::{Source, TokKind};
 use crate::syntax::{
     Atom, Elem, GDelim, Group, SeqKind, atom_key, atom_tokens, elem_key, first_tok, is_comment,
-    last_tok,
+    last_tok, skip_prefix,
 };
 use crate::words::comment_pair_qualifies;
 
@@ -41,6 +42,15 @@ impl TokMatch {
     pub fn new_st(&self, t: usize) -> St {
         self.new[t - self.n_start]
     }
+}
+
+/// Whether two elements of a gap may be paired, see [`Differ::pair_gap`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pairing {
+    Never,
+    /// Such as two fields of the same name.
+    Always,
+    BySimilarity,
 }
 
 pub struct Differ<'a> {
@@ -121,9 +131,12 @@ impl<'a> Differ<'a> {
                 continue;
             };
             if modified {
-                let multiline = self.o.tokens[ot].line != self.o.tokens[ot].end_line
-                    || self.n.tokens[nt].line != self.n.tokens[nt].end_line;
-                if multiline {
+                // a multi-line string literal is diffed line by line, which needs lines on both sides
+                let o_multi = self.o.tokens[ot].line != self.o.tokens[ot].end_line;
+                let n_multi = self.n.tokens[nt].line != self.n.tokens[nt].end_line;
+                let strings = self.o.tokens[ot].kind == TokKind::Str
+                    && self.n.tokens[nt].kind == TokKind::Str;
+                if (o_multi || n_multi) && !(o_multi && n_multi && strings) {
                     continue;
                 }
                 old[i] = St::Modified(nt);
@@ -167,7 +180,7 @@ impl<'a> Differ<'a> {
 
     /// Diff two module or scope items.
     pub fn diff_item(&mut self, o: &Elem, n: &Elem) {
-        self.diff_elem_pair(o, n, false);
+        self.diff_elem_pair(o, n, None);
     }
 
     // ---------------------------------------------------------------- equal
@@ -284,10 +297,10 @@ impl<'a> Differ<'a> {
                 if vertical { Tie::SkipOld } else { Tie::SkipNew }
             }
         };
-        self.diff_elems(&o.elems, &n.elems, n.kind == SeqKind::Block, tie);
+        self.diff_elems(&o.elems, &n.elems, n.kind, tie);
     }
 
-    fn diff_elems(&mut self, oe: &[Elem], ne: &[Elem], stmts: bool, tie: Tie) {
+    fn diff_elems(&mut self, oe: &[Elem], ne: &[Elem], kind: SeqKind, tie: Tie) {
         let ok: Vec<String> = oe.iter().map(|e| elem_key(self.o, e)).collect();
         let nk: Vec<String> = ne.iter().map(|e| elem_key(self.n, e)).collect();
         let eq = lcs(&ok, &nk, |a, b| a == b, tie);
@@ -300,11 +313,30 @@ impl<'a> Differ<'a> {
             o_changed[i] = false;
             n_changed[j] = false;
         }
+        // fields are paired by name: a field whose name is still in the other version was moved,
+        // it is not paired with a differently named field as if renamed
+        let o_names: Vec<Option<&str>> = oe.iter().map(|e| field_name(self.o, e)).collect();
+        let n_names: Vec<Option<&str>> = ne.iter().map(|e| field_name(self.n, e)).collect();
+        let moved = |i: usize, j: usize| match (o_names[i], n_names[j]) {
+            (Some(a), Some(b)) => {
+                a != b && (n_names.contains(&Some(a)) || o_names.contains(&Some(b)))
+            }
+            _ => false,
+        };
         for (or, nr) in gaps(&eq, oe.len(), ne.len()) {
-            let pairs = self.pair_gap(&oe[or.clone()], &ne[nr.clone()]);
+            let pairs = self.pair_gap(&oe[or.clone()], &ne[nr.clone()], |i, j| {
+                let (i, j) = (or.start + i, nr.start + j);
+                if moved(i, j) {
+                    Pairing::Never
+                } else if o_names[i].is_some() && o_names[i] == n_names[j] {
+                    Pairing::Always
+                } else {
+                    Pairing::BySimilarity
+                }
+            });
             for (i, j) in pairs {
                 let (i, j) = (or.start + i, nr.start + j);
-                if self.diff_elem_pair(&oe[i], &ne[j], stmts) {
+                if self.diff_elem_pair(&oe[i], &ne[j], Some(kind)) {
                     kept.push((i, j));
                     o_changed[i] = false;
                     n_changed[j] = false;
@@ -339,17 +371,30 @@ impl<'a> Differ<'a> {
     }
 
     /// Pair up the unmatched elements of a gap.
-    fn pair_gap(&self, oe: &[Elem], ne: &[Elem]) -> Vec<(usize, usize)> {
+    fn pair_gap(
+        &self,
+        oe: &[Elem],
+        ne: &[Elem],
+        pairing: impl Fn(usize, usize) -> Pairing,
+    ) -> Vec<(usize, usize)> {
         let mut pairs = align(
             oe.len(),
             ne.len(),
-            |i, j| self.similarity(&oe[i], &ne[j]),
+            |i, j| match pairing(i, j) {
+                Pairing::Never => 0.0,
+                Pairing::Always => 1.0,
+                Pairing::BySimilarity => self.similarity(&oe[i], &ne[j]),
+            },
             0.6,
         );
         // pair the leftovers of equal sized sub gaps in order
         let mut extra = Vec::new();
         for (or, nr) in gaps(&pairs, oe.len(), ne.len()) {
-            if or.len() == nr.len() {
+            let allowed = or
+                .clone()
+                .zip(nr.clone())
+                .all(|(i, j)| pairing(i, j) != Pairing::Never);
+            if or.len() == nr.len() && allowed {
                 extra.extend(or.zip(nr));
             }
         }
@@ -407,8 +452,10 @@ impl<'a> Differ<'a> {
     }
 
     /// Diff a paired element, returns false if it was decided to show it as a removal and an addition.
-    fn diff_elem_pair(&mut self, o: &Elem, n: &Elem, stmt: bool) -> bool {
+    /// `kind` is the kind of the list the elements are in, `None` for a module or scope item.
+    fn diff_elem_pair(&mut self, o: &Elem, n: &Elem, kind: Option<SeqKind>) -> bool {
         let mark = self.mark();
+        let stmt = kind == Some(SeqKind::Block);
         if stmt && stmt_kind(self.o, o) != stmt_kind(self.n, n) {
             return false;
         }
@@ -417,11 +464,45 @@ impl<'a> Differ<'a> {
         } else {
             self.diff_atoms(&o.atoms, &n.atoms);
         }
-        if stmt && self.only_frame(mark.0, o) {
+        let replaced = match kind {
+            Some(SeqKind::Block) => {
+                self.only_frame(mark.0, o)
+                    || (stmt_kind(self.o, o) == "other" && self.rewritten(mark.0, o, n))
+            }
+            Some(SeqKind::Arms) => {
+                // two block bodies are diffed statement by statement
+                !(lone_block(self.o, arm_body(self.o, &o.atoms)).is_some()
+                    && lone_block(self.n, arm_body(self.n, &n.atoms)).is_some())
+                    && self.rewritten(mark.0, o, n)
+            }
+            _ => false,
+        };
+        if replaced {
             self.reset(mark);
             return false;
         }
         true
+    }
+
+    /// Whether so little of a statement or match arm was kept that it reads better as the old one
+    /// removed and the new one added. Its frame, a `let` pattern or a match arm's pattern, does
+    /// not count, nor do the contents of its blocks, which are diffed statement by statement.
+    /// Elements wholly added to or removed from a list that is kept, such as the fields of a struct
+    /// literal, are shown on rows of their own and do not count either.
+    fn rewritten(&self, from: usize, o: &Elem, n: &Elem) -> bool {
+        let o_paired: HashSet<usize> = self.pairs[from..].iter().map(|p| p.0).collect();
+        let n_paired: HashSet<usize> = self.pairs[from..].iter().map(|p| p.1).collect();
+        let ot = shallow_code_tokens(self.o, o, &o_paired);
+        let nt = shallow_code_tokens(self.n, n, &n_paired);
+        if ot.is_empty() || nt.is_empty() {
+            return false;
+        }
+        let kept = self.pairs[from..]
+            .iter()
+            .filter(|(a, b, _)| ot.contains(a) && nt.contains(b))
+            .count();
+        let ratio = 2.0 * kept as f64 / (ot.len() + nt.len()) as f64;
+        ratio < REWRITTEN
     }
 
     fn only_frame(&self, from: usize, o: &Elem) -> bool {
@@ -781,6 +862,63 @@ fn take_seps(src: &Source, elems: &[Elem], changed: &[bool], taken: &mut Vec<usi
     }
 }
 
+/// Below this share of kept tokens a statement or match arm is shown as removed and added,
+/// see [`Differ::rewritten`].
+const REWRITTEN: f64 = 0.6;
+
+/// The tokens of a match arm after its `=>`, all of them for any other element.
+fn arm_body<'b>(src: &Source, atoms: &'b [Atom]) -> &'b [Atom] {
+    match atoms
+        .iter()
+        .position(|a| matches!(a, Atom::Tok(t) if src.is(*t, "=>")))
+    {
+        Some(p) => &atoms[p + 1..],
+        None => atoms,
+    }
+}
+
+/// The code tokens of an element after its frame, see [`Differ::rewritten`], leaving out the
+/// contents of its blocks.
+fn shallow_code_tokens(src: &Source, e: &Elem, paired: &HashSet<usize>) -> Vec<usize> {
+    fn walk(atom: &Atom, paired: &HashSet<usize>, out: &mut Vec<usize>) {
+        match atom {
+            Atom::Group(g) if g.open.is_some() && g.kind != SeqKind::Comma => {
+                out.extend(g.open);
+                out.extend(g.close);
+            }
+            Atom::Group(g) => {
+                let kept = g.open.is_some_and(|t| paired.contains(&t));
+                out.extend(g.open);
+                for e in &g.elems {
+                    let mut toks = Vec::new();
+                    e.atoms.iter().for_each(|a| walk(a, paired, &mut toks));
+                    if kept && !toks.iter().any(|t| paired.contains(t)) {
+                        continue;
+                    }
+                    out.extend(toks);
+                    out.extend(e.sep);
+                }
+                out.extend(g.close);
+            }
+            a => atom_tokens(a, out),
+        }
+    }
+    // a block body compared with an expression is compared by its value
+    let mut atoms = arm_body(src, &e.atoms);
+    if let Some(block) = lone_block(src, atoms)
+        && let Some(tail) = tail_expr(src, block)
+    {
+        atoms = tail;
+    }
+    let mut out = Vec::new();
+    atoms.iter().for_each(|a| walk(a, paired, &mut out));
+    if let Some(pattern) = let_pattern(src, e) {
+        out.retain(|t| !pattern.contains(t));
+    }
+    out.retain(|t| src.tokens[*t].kind != TokKind::Comment && !src.is_sep[*t]);
+    out
+}
+
 fn code_tokens(src: &Source, e: &Elem) -> Vec<usize> {
     let mut out = Vec::new();
     for a in &e.atoms {
@@ -790,6 +928,19 @@ fn code_tokens(src: &Source, e: &Elem) -> Vec<usize> {
     }
     out.retain(|t| src.tokens[*t].kind != TokKind::Comment);
     out
+}
+
+/// The name of a named field, such as `foo` in `pub foo: u32` or in the struct literal field `foo: 1`.
+fn field_name<'s>(src: &'s Source, e: &Elem) -> Option<&'s str> {
+    let i = skip_prefix(src, &e.atoms);
+    match (e.atoms.get(i), e.atoms.get(i + 1)) {
+        (Some(Atom::Tok(name)), Some(Atom::Tok(colon)))
+            if src.tokens[*name].kind == TokKind::Ident && src.is(*colon, ":") =>
+        {
+            Some(src.text(*name))
+        }
+        _ => None,
+    }
 }
 
 /// The part of a statement that identifies it: `let x =`, or everything before its first block.
@@ -866,11 +1017,14 @@ fn let_pattern(src: &Source, e: &Elem) -> Option<Range<usize>> {
     Some(first..eq + 1)
 }
 
+/// The links of a method chain, each starting with its `.`.
+/// A statement's closing `;` is a segment of its own, so it stays matched when links are added.
 fn segments<'b>(src: &Source, atoms: &'b [Atom]) -> Vec<&'b [Atom]> {
     let mut out = Vec::new();
     let mut start = 0;
     for (i, a) in atoms.iter().enumerate() {
-        if i > start && matches!(a, Atom::Tok(t) if src.is(*t, ".")) {
+        let is = |text| matches!(a, Atom::Tok(t) if src.is(*t, text));
+        if i > start && (is(".") || is(";")) {
             out.push(&atoms[start..i]);
             start = i;
         }

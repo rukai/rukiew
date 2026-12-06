@@ -1,11 +1,11 @@
->>> BAD: a removed comment or attribute of a field is given a trailing separator
+>>> a removed comment or attribute of a kept field is not given a trailing separator
 ===lib.rs
  mod example {
      pub struct Foo {
          pub number: u64,
--        /// Only provided by a search.,
+-        /// Only provided by a search.
          pub repository: Option<Repository>,
--        #[serde(default)],
+-        #[serde(default)]
          pub is_draft: bool,
          pub url: String,
      }

@@ -6,7 +6,7 @@ use std::ops::Range;
 use crate::lexer::{Source, TokKind};
 use crate::model::{Line, Row, Span, SpanKind};
 use crate::tokendiff::{St, TokMatch};
-use crate::words::{diff_comment, diff_literal, push};
+use crate::words::{LineDiff, NewLine, diff, diff_comment, diff_lines, diff_literal, push};
 
 /// A row together with where it sits in the new layout.
 #[derive(Debug, Clone)]
@@ -64,6 +64,23 @@ fn norm_ws(o: &Source, prev: usize, next: usize) -> String {
     }
 }
 
+/// The text of each line of a token spanning lines.
+fn tok_lines(src: &Source, t: usize) -> Vec<&str> {
+    let tok = &src.tokens[t];
+    (tok.line..=tok.end_line)
+        .map(|line| {
+            let ls = src.line_start(line);
+            let start = if line == tok.line { tok.start } else { ls };
+            let end = if line == tok.end_line {
+                tok.end
+            } else {
+                ls + src.line_text(line).len()
+            };
+            &src.text[start..end]
+        })
+        .collect()
+}
+
 pub struct Renderer<'a> {
     pub o: &'a Source,
     pub n: &'a Source,
@@ -78,6 +95,30 @@ impl Renderer<'_> {
             St::Same(o) | St::Modified(o) => Some(o),
             _ => None,
         }
+    }
+
+    fn counterpart_old(&self, ot: usize) -> Option<usize> {
+        match self.m.old_st(ot) {
+            St::Same(n) | St::Modified(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    /// The new counterpart of the first kept old token after `t` on its line, if only removed
+    /// tokens are between them.
+    fn next_kept_on_line(&self, t: usize) -> Option<usize> {
+        let line = self.o.tokens[t].line;
+        for x in t + 1..self.o_range.end {
+            if self.o.tokens[x].line != line {
+                return None;
+            }
+            match self.m.old_st(x) {
+                St::Changed if !self.o.is_sep[x] && !self.o.is(x, ";") => {}
+                St::Same(n) | St::Modified(n) => return Some(n),
+                _ => return None,
+            }
+        }
+        None
     }
 
     fn runs(&self) -> Vec<Run> {
@@ -120,6 +161,22 @@ impl Renderer<'_> {
             }
         }
         for run in &mut runs {
+            // removed code starting a line, such as a removed `pub`, goes directly before the
+            // kept code that followed it on its line, past any code added before that
+            let last = *run.toks.last().unwrap();
+            if self.o.starts_line(run.toks[0])
+                && !run
+                    .toks
+                    .iter()
+                    .any(|&t| self.o.is_sep[t] || self.o.is(t, ";"))
+                && let Some(c) = self.next_kept_on_line(last)
+                && c >= run.k
+                && (run.k..c).all(|x| self.m.new_st(x) == St::Changed)
+            {
+                run.k = c;
+            }
+        }
+        for run in &mut runs {
             run.own_row = if run.k >= n_end {
                 true
             } else if run.k == n_start {
@@ -137,7 +194,16 @@ impl Renderer<'_> {
                     .clone()
                     .filter(|&t| self.n.tokens[t].line == k_line)
                     .all(|t| self.m.new_st(t) == St::Changed);
-                (self.n.starts_line(run.k) && (self.m.new_st(run.k) != St::Changed || line_added))
+                // removed code starting a line and followed on it by kept code, such as a removed
+                // `pub`, stays inline before that code
+                let last = *run.toks.last().unwrap();
+                let line_prefix = self.o.starts_line(run.toks[0])
+                    && last + 1 < self.o_range.end
+                    && self.o.tokens[last + 1].line == self.o.tokens[last].end_line
+                    && self.counterpart_old(last + 1) == Some(run.k);
+                (self.n.starts_line(run.k)
+                    && !line_prefix
+                    && (self.m.new_st(run.k) != St::Changed || line_added))
                     || run
                         .toks
                         .iter()
@@ -252,8 +318,14 @@ impl Renderer<'_> {
             }
             None => self.target_indent(run.k),
         };
-        // a removed element of a list matches its siblings, a lone closing bracket is not an element
+        // a removed element of a list matches its siblings, a lone closing bracket is not an
+        // element, nor are a removed comment or attribute of a kept element
+        let ends_elem = t1 + 1 >= self.o_range.end
+            || self.o.is(t1 + 1, ",")
+            || matches!(self.o.tokens[t1 + 1].kind, TokKind::Close(_));
         let append_sep = !self.o.is(t1, ",")
+            && ends_elem
+            && self.o.tokens[t1].kind != TokKind::Comment
             && !matches!(self.o.tokens[t0].kind, TokKind::Close(_))
             && run.k > self.n_range.start
             && self.n.is(run.k - 1, ",");
@@ -377,11 +449,48 @@ impl Renderer<'_> {
             }
         }
 
+        // the removed lines of multi-line string literals, shown before the new line they precede
+        let mut str_removed: BTreeMap<usize, Vec<Row>> = BTreeMap::new();
+        for t in self.n_range.clone() {
+            let Some((o, plan)) = self.string_lines(t) else {
+                continue;
+            };
+            let o_lines = tok_lines(self.o, o);
+            for (before, i) in plan.removed {
+                let line = (self.n.tokens[t].line + before).min(self.n.tokens[t].end_line);
+                // continuation lines keep their whitespace, it is part of the string
+                let (indent, text) = if i == 0 {
+                    (self.n.tokens[t].col, o_lines[0])
+                } else {
+                    (0, o_lines[i])
+                };
+                let row = if text.trim().is_empty() {
+                    Row::Blank
+                } else {
+                    Row::Line(Line {
+                        indent,
+                        spans: vec![Span {
+                            kind: SpanKind::Removed,
+                            text: text.to_owned(),
+                        }],
+                    })
+                };
+                str_removed.entry(line).or_default().push(row);
+            }
+        }
+
         for line in first_line..=last_line + 1 {
             if let Some(rs) = own_by_line.get(&line) {
                 for &r in rs {
                     self.own_rows(&runs[r], &mut out, line);
                 }
+            }
+            for row in str_removed.remove(&line).into_iter().flatten() {
+                out.push(RowInfo {
+                    row,
+                    line: None,
+                    anchor: line,
+                });
             }
             if line > last_line {
                 break;
@@ -403,6 +512,18 @@ impl Renderer<'_> {
             }
         }
         out
+    }
+
+    /// For a modified multi-line string literal: its old token and its line diff.
+    fn string_lines(&self, t: usize) -> Option<(usize, LineDiff)> {
+        let tok = &self.n.tokens[t];
+        let St::Modified(o) = self.m.new_st(t) else {
+            return None;
+        };
+        if tok.line == tok.end_line {
+            return None;
+        }
+        Some((o, diff_lines(&tok_lines(self.o, o), &tok_lines(self.n, t))))
     }
 
     fn tok_status(&self, t: usize) -> St {
@@ -433,8 +554,21 @@ impl Renderer<'_> {
                 if let Some(pe) = prev_end {
                     push(&mut spans, SpanKind::Unchanged, &n.text[pe..start]);
                 }
-                match self.tok_status(t) {
-                    St::Modified(o) => {
+                match (p, self.tok_status(t)) {
+                    (Piece::TokPart(_, line), St::Modified(o)) => {
+                        match self.string_lines(t).unwrap().1.lines[line] {
+                            NewLine::Same => push(&mut spans, SpanKind::Unchanged, text),
+                            NewLine::Added => push(&mut spans, SpanKind::Added, text),
+                            NewLine::Paired(i) => {
+                                let mut ws = Vec::new();
+                                diff(tok_lines(self.o, o)[i], text, &mut ws);
+                                for s in ws {
+                                    push(&mut spans, s.kind, &s.text);
+                                }
+                            }
+                        }
+                    }
+                    (_, St::Modified(o)) => {
                         let old = self.o.text(o);
                         let new = n.text(t);
                         let ws = if n.tokens[t].kind == TokKind::Comment {

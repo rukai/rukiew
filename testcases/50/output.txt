@@ -1,4 +1,4 @@
->>> BAD: the next removed arm is joined onto the line of an arm whose new body is a block
+>>> whole fields removed from a kept struct literal do not make it rewritten, an arm whose new body is a block is compared by the block's value
 ===lib.rs
  mod example {
      fn see_other(location: &str) -> Reply {
@@ -13,12 +13,20 @@
      fn reply(method: Method) -> Reply {
          match method {
              Method::Get => respond(),
-~            Method::Post =>{+ {+}
--                    location: None,
-~                pages::Reply[-{ status:-]{+::plain(+}403, [-html: -]"requests from other websites are refused".to_owned()[-}-]{+)+}
-+            }
+-            Method::Post => pages::Reply {
+-                status: 403,
+-                html: "requests from other websites are refused".to_owned(),
 -                location: None,
-~            _ => pages::Reply[-{ status:-]{+::plain(+}405, [-html: -]"method not allowed".to_owned()[-}-]{+)+},
+-            },
+-            _ => pages::Reply {
+-                status: 405,
+-                html: "method not allowed".to_owned(),
+-                location: None,
+-            },
++            Method::Post => {
++                pages::Reply::plain(403, "requests from other websites are refused".to_owned())
++            }
++            _ => pages::Reply::plain(405, "method not allowed".to_owned()),
          }
      }
  }

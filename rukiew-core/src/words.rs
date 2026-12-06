@@ -1,6 +1,6 @@
 //! Word diffs for the contents of string literals and comments.
 
-use crate::lcs::{Tie, lcs};
+use crate::lcs::{Tie, gaps, lcs};
 use crate::model::{Span, SpanKind};
 
 pub fn push(spans: &mut Vec<Span>, kind: SpanKind, text: &str) {
@@ -217,4 +217,47 @@ pub fn comment_pair_qualifies(old: &str, new: &str) -> bool {
     let left =
         ow[lead..ow.len() - trail].join(" ").len() + nw[lead..nw.len() - trail].join(" ").len();
     left < 50
+}
+
+/// How a line of a multi-line string literal changed, see [`diff_lines`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewLine {
+    Same,
+    /// Shown with a word diff against this old line.
+    Paired(usize),
+    Added,
+}
+
+/// The line diff of a multi-line string literal, see [`diff_lines`].
+pub struct LineDiff {
+    /// How each new line changed.
+    pub lines: Vec<NewLine>,
+    /// The removed old lines, each with the new line it is shown before, `lines.len()` for after
+    /// the last one.
+    pub removed: Vec<(usize, usize)>,
+}
+
+/// Diff the lines of a multi-line string literal, see design.md's "String literals and comment text".
+pub fn diff_lines(old: &[&str], new: &[&str]) -> LineDiff {
+    let pairs = lcs(old, new, |a, b| a == b, Tie::SkipOld);
+    let mut lines = vec![NewLine::Added; new.len()];
+    for &(_, j) in &pairs {
+        lines[j] = NewLine::Same;
+    }
+    let mut removed = Vec::new();
+    for (or, nr) in gaps(&pairs, old.len(), new.len()) {
+        let paired = or.len() == nr.len()
+            && or
+                .clone()
+                .zip(nr.clone())
+                .all(|(i, j)| comment_pair_qualifies(old[i], new[j]));
+        if paired {
+            for (i, j) in or.zip(nr) {
+                lines[j] = NewLine::Paired(i);
+            }
+        } else {
+            removed.extend(or.map(|i| (nr.start, i)));
+        }
+    }
+    LineDiff { lines, removed }
 }

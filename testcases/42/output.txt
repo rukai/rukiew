@@ -1,15 +1,13 @@
->>> BAD: a removed field or item visibility is placed on its own row (with a separator for a field) instead of inline
+>>> a removed visibility is shown inline before the kept code that followed it on its line
 ===lib.rs
  mod example {
      pub struct Foo {
          pub number: u64,
--        pub,
-~        author: {+Option<+}Author{+>+},
+~        [-pub -]author: {+Option<+}Author{+>+},
          pub url: String,
      }
 
 ~    [-pub -]struct Author {
--        pub
-         login: String,
+~        [-pub -]login: String,
      }
  }
