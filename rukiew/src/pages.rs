@@ -10,8 +10,8 @@
 //! `/repo/<owner>/<name>/unregister`.
 //! A review page marks a unit as reviewed, or no longer reviewed, by a POST to `/reviewed`,
 //! see [`Mark`].
-//! A pull request's review page submits a review on GitHub by a POST to
-//! `/repo/<owner>/<name>/pr/<number>/review`, see [`ReviewRequest`].
+//! A pull request's review page reviews, closes or merges it on GitHub by a POST to
+//! `/repo/<owner>/<name>/pr/<number>/action`, see [`ActionRequest`].
 //! A pull request's review page keeps its CI checks up to date, and finds out about new commits,
 //! by polling `/repo/<owner>/<name>/pr/<number>/checks`, see [`checks_update`].
 //! The pages' script is served from `/app.js`, as the pages only run scripts served by rukiew, see `main.rs`.
@@ -157,27 +157,29 @@ struct Mark {
     reviewed: bool,
 }
 
-/// The body of a POST to `/repo/<owner>/<name>/pr/<number>/review`, sent by the page's script
-/// to submit a review on GitHub.
+/// The body of a POST to `/repo/<owner>/<name>/pr/<number>/action`, sent by the page's script
+/// to act on a pull request on GitHub, see [`github::act`].
 #[derive(Deserialize)]
-struct ReviewRequest {
-    event: github::ReviewEvent,
-    body: String,
+struct ActionRequest {
+    action: github::Action,
+    feedback: String,
+    /// The commit the page reviews.
+    head: String,
 }
 
 /// The response to a POST request: `/repo/<owner>/<name>/unregister`,
-/// `/repo/<owner>/<name>/pr/<number>/review` or `/reviewed`.
+/// `/repo/<owner>/<name>/pr/<number>/action` or `/reviewed`.
 pub fn respond_post(url: &str, body: &str) -> Reply {
     let path = url.split(['?', '#']).next().unwrap_or(url);
     if path == "/reviewed" {
         return mark(body);
     }
     let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
-    if let ["repo", owner, name, "pr", number, "review"] = parts[..] {
+    if let ["repo", owner, name, "pr", number, "action"] = parts[..] {
         let (Some(repo), Ok(number)) = (RepoId::parse(owner, name), number.parse()) else {
             return Reply::not_found();
         };
-        return submit_review(&repo, number, body);
+        return act(&repo, number, body);
     }
     let ["repo", owner, name, "unregister"] = parts[..] else {
         return Reply::not_found();
@@ -231,11 +233,11 @@ fn mark(body: &str) -> Reply {
     }
 }
 
-/// Submit a review of a pull request on GitHub. Answered without a page, the script shows the outcome.
-fn submit_review(repo: &RepoId, number: u64, body: &str) -> Reply {
-    let result = serde_json::from_str::<ReviewRequest>(body)
+/// Act on a pull request on GitHub. Answered without a page, the script shows the outcome.
+fn act(repo: &RepoId, number: u64, body: &str) -> Reply {
+    let result = serde_json::from_str::<ActionRequest>(body)
         .context("invalid request")
-        .and_then(|r| github::review(&repo.full(), number, r.event, &r.body));
+        .and_then(|r| github::act(&repo.full(), number, r.action, &r.feedback, &r.head));
     match result {
         Ok(()) => Reply::page(204, String::new()),
         Err(e) => Reply::plain(500, format!("{e:#}")),
@@ -711,7 +713,8 @@ fn checks(checks: &[github::Check]) -> String {
     out
 }
 
-/// The top of a pull request's review page: its description, and a box to submit a review.
+/// The top of a pull request's review page: its description, and unless it is merged,
+/// a feedback box with buttons to act on it.
 fn pr_top(repo: &RepoId, pr: &github::PullRequest) -> String {
     let description = if pr.body_html.trim().is_empty() {
         r#"<p class="empty">No description provided.</p>"#
@@ -719,10 +722,18 @@ fn pr_top(repo: &RepoId, pr: &github::PullRequest) -> String {
         // rendered and sanitized by GitHub, and the page runs no scripts but rukiew's own
         &pr.body_html
     };
+    let feedback = if pr.is_merged() {
+        String::new()
+    } else {
+        format!(
+            r#"<form class="feedback" data-url="{}/pr/{}/action" data-head="{}"><textarea name="feedback" rows="3" placeholder="Feedback"></textarea><div class="buttons"><button type="button" class="close" data-action="close">Close</button><button type="button" class="reject" data-action="request-changes">Reject</button><button type="button" data-action="comment">Feedback</button><button type="button" class="approve" data-action="approve">Approve</button><button type="button" class="merge" data-action="merge">Merge</button><span class="outcome"></span></div></form>"#,
+            repo.href(),
+            pr.number,
+            escape(&pr.head_ref_oid),
+        )
+    };
     format!(
-        r#"<section class="pr-top"><div id="new-commits" class="new-commits" hidden>New commits were pushed since this page loaded. <a href="">Refresh</a> to review them.</div><div class="description">{description}</div><form class="feedback" data-action="{}/pr/{}/review"><textarea name="body" rows="3" placeholder="Feedback"></textarea><div class="buttons"><button type="button" class="approve" data-event="approve">Approve</button><button type="button" class="reject" data-event="request-changes">Reject</button><button type="button" data-event="comment">Feedback</button><span class="outcome"></span></div></form></section>"#,
-        repo.href(),
-        pr.number,
+        r#"<section class="pr-top"><div id="new-commits" class="new-commits" hidden>New commits were pushed since this page loaded. <a href="">Refresh</a> to review them.</div><div class="description">{description}</div>{feedback}</section>"#,
     )
 }
 

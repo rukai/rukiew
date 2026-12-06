@@ -584,10 +584,14 @@ form.feedback button {
 }
 
 form.feedback button:hover { background: #e7ecf0; }
-form.feedback button.approve { border-color: #1a7f37; background: #1f883d; color: #fff; }
-form.feedback button.approve:hover { background: #1a7f37; }
+form.feedback button.close { border-color: #cf222e; background: #cf222e; color: #fff; }
+form.feedback button.close:hover { background: #a40e26; }
 form.feedback button.reject { border-color: #cf222e; color: #cf222e; background: #fff; }
 form.feedback button.reject:hover { background: #cf222e; color: #fff; }
+form.feedback button.approve { border-color: #1a7f37; color: #1a7f37; background: #fff; }
+form.feedback button.approve:hover { background: #1a7f37; color: #fff; }
+form.feedback button.merge { border-color: #1a7f37; background: #1f883d; color: #fff; }
+form.feedback button.merge:hover { background: #1a7f37; }
 form.feedback button:disabled { opacity: 0.5; cursor: default; }
 
 .outcome { color: var(--muted); }

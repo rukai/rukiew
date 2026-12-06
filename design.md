@@ -375,8 +375,12 @@ Pages:
 * `/repo/<owner>/<name>/pr/<number>` reviews a PR, diffing the merge base of the PR and its base branch against the PR's head, the same diff GitHub shows.
   * The PR's commits are fetched into the registered clone if they are not already there.
     No local refs are created and the working tree is not touched, so the PR does not need to be checked out.
-  * The top of the main area shows the PR's description, as rendered by GitHub, followed by a feedback box with Approve, Reject (request changes) and Feedback (comment) buttons that submit a review on GitHub.
-    Reject and Feedback need some text, Approve does not.
+  * The top of the main area shows the PR's description, as rendered by GitHub, followed by a feedback box with the buttons Close, Reject, Feedback, Approve and Merge.
+    * Reject, Feedback and Approve submit a review on GitHub: requesting changes, commenting or approving, with the feedback as its body.
+      Reject and Feedback need some feedback, Approve does not.
+    * Close closes the PR without merging and Merge merges it, both after asking for confirmation, and both leave the feedback, if any, as a comment.
+      Merge uses the merge method GitHub offers the user first on the repo, and is refused when commits were pushed after the page loaded, so only what was reviewed is merged.
+    * A merged PR has no feedback box.
   * The left pane lists the CI checks of the PR's latest commit between the PR's details and the tree of changes, each linking to its details and marked as passed, failed, running or skipped.
     The list refreshes itself without reloading the page: every 15 seconds while a check is running, otherwise every minute while the PR is open, and never while the tab is hidden.
     The checks are always those of the latest commit, so when commits are pushed after the page loaded, a notice at the top of the page says so and offers to refresh to review them.
