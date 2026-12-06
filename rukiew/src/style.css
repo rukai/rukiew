@@ -218,6 +218,12 @@ section.file > h2 {
   font-weight: 600;
 }
 
+section.file > h2:has(button.rv-file) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 section.file > h2.add::after { content: " added"; color: #1a7f37; font-weight: normal; }
 section.file > h2.del::after { content: " removed"; color: #cf222e; font-weight: normal; }
 
@@ -324,6 +330,24 @@ button.rv {
 }
 
 button.rv:hover {
+  border-color: #1a7f37;
+  color: #1a7f37;
+}
+
+/* after the heading's "added" or "removed", at its right end */
+button.rv-file {
+  order: 1;
+  margin-left: auto;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: #fff;
+  color: var(--muted);
+  font: 11px/16px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  cursor: pointer;
+}
+
+button.rv-file:hover {
   border-color: #1a7f37;
   color: #1a7f37;
 }

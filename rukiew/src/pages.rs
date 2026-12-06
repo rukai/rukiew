@@ -199,15 +199,21 @@ impl std::fmt::Display for BrokenClone {
 
 impl std::error::Error for BrokenClone {}
 
-/// The body of a POST to `/reviewed`, sent by the page's script when a unit is marked.
+/// The body of a POST to `/reviewed`, sent by the page's script when a unit, or every unit of a
+/// file, is marked.
 #[derive(Deserialize)]
 struct Mark {
     /// The review, see [`state::review_target`].
     target: String,
-    /// The unit's key and hash, see [`html`].
+    units: Vec<MarkedUnit>,
+    reviewed: bool,
+}
+
+/// A unit's key and hash, see [`html`].
+#[derive(Deserialize)]
+struct MarkedUnit {
     key: String,
     hash: String,
-    reviewed: bool,
 }
 
 /// The body of a POST to `/repo/<owner>/<name>/pr/<number>/action`, sent by the page's script
@@ -250,20 +256,22 @@ async fn unregister(UrlPath(params): UrlPath<Params>) -> Result<Reply, Reply> {
     })
 }
 
-/// Record a unit as reviewed or no longer reviewed. Answered without a page, the script moves the unit.
+/// Record units as reviewed or no longer reviewed. Answered without a page, the script moves the units.
 async fn mark(body: String) -> Reply {
     let result = match serde_json::from_str::<Mark>(&body).context("invalid request") {
         Ok(mark) => {
             blocking(move || {
                 state::update(|state| {
                     let units = state.reviews.entry(mark.target.clone()).or_default();
-                    if mark.reviewed {
-                        units.insert(mark.key, mark.hash);
-                    } else {
-                        units.remove(&mark.key);
-                        if units.is_empty() {
-                            state.reviews.remove(&mark.target);
+                    for unit in mark.units {
+                        if mark.reviewed {
+                            units.insert(unit.key, unit.hash);
+                        } else {
+                            units.remove(&unit.key);
                         }
+                    }
+                    if units.is_empty() {
+                        state.reviews.remove(&mark.target);
                     }
                 })
             })
