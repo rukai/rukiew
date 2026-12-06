@@ -123,3 +123,62 @@ document.addEventListener("click", async (event) => {
     alert(`Failed to save the review mark: ${error.message}`);
   }
 });
+
+// Links in a pull request's description leave rukiew, open them in a new tab.
+document.addEventListener("click", (event) => {
+  const link = event.target.closest(".description a[href]");
+  if (link && !link.getAttribute("href").startsWith("#")) {
+    link.target = "_blank";
+    link.rel = "noopener";
+  }
+});
+
+// Submits a review of a pull request on GitHub, from the feedback box made by `pr_top` in pages.rs.
+const reviewDone = {
+  approve: "Approved ✓",
+  "request-changes": "Changes requested",
+  comment: "Feedback sent",
+};
+
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest("form.feedback button[data-event]");
+  if (!button) {
+    return;
+  }
+  const form = button.closest("form.feedback");
+  const textarea = form.querySelector("textarea");
+  const outcome = form.querySelector(".outcome");
+  const reviewEvent = button.dataset.event;
+  outcome.className = "outcome";
+  if (reviewEvent !== "approve" && !textarea.value.trim()) {
+    outcome.textContent = "Write some feedback first";
+    outcome.classList.add("failed");
+    textarea.focus();
+    return;
+  }
+  const buttons = form.querySelectorAll("button");
+  for (const b of buttons) {
+    b.disabled = true;
+  }
+  outcome.textContent = "Submitting…";
+  try {
+    const response = await fetch(form.dataset.action, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ event: reviewEvent, body: textarea.value }),
+    });
+    if (!response.ok) {
+      throw new Error(await response.text());
+    }
+    textarea.value = "";
+    outcome.textContent = reviewDone[reviewEvent];
+    outcome.classList.add("done");
+  } catch (error) {
+    outcome.textContent = `Failed: ${error.message}`;
+    outcome.classList.add("failed");
+  } finally {
+    for (const b of buttons) {
+      b.disabled = false;
+    }
+  }
+});

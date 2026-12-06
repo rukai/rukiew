@@ -25,8 +25,8 @@ struct Args {
     #[arg(long, value_name = "PATH", num_args = 0..=1, default_missing_value = ".")]
     register: Option<PathBuf>,
 
-    /// The port to listen on. Defaults to any free port.
-    #[arg(long, default_value_t = 0)]
+    /// The port to listen on. Pass 0 to use any free port.
+    #[arg(long, default_value_t = 34195)]
     port: u16,
 
     /// Do not open the browser.
@@ -64,27 +64,18 @@ fn main() -> Result<()> {
                 let mut body = String::new();
                 match request.as_reader().take(1 << 20).read_to_string(&mut body) {
                     Ok(_) => pages::respond_post(request.url(), &body),
-                    Err(e) => pages::Reply {
-                        status: 400,
-                        html: format!("failed to read the request: {e}"),
-                        location: None,
-                    },
+                    Err(e) => pages::Reply::plain(400, format!("failed to read the request: {e}")),
                 }
             }
-            Method::Post => pages::Reply {
-                status: 403,
-                html: "requests from other websites are refused".to_owned(),
-                location: None,
-            },
-            _ => pages::Reply {
-                status: 405,
-                html: "method not allowed".to_owned(),
-                location: None,
-            },
+            Method::Post => {
+                pages::Reply::plain(403, "requests from other websites are refused".to_owned())
+            }
+            _ => pages::Reply::plain(405, "method not allowed".to_owned()),
         };
         let mut response = Response::from_string(reply.html)
             .with_status_code(reply.status)
-            .with_header(header("Content-Type", "text/html; charset=utf-8"));
+            .with_header(header("Content-Type", reply.content_type))
+            .with_header(header("Content-Security-Policy", CONTENT_SECURITY_POLICY));
         if let Some(location) = &reply.location {
             response.add_header(header("Location", location));
         }
@@ -94,6 +85,13 @@ fn main() -> Result<()> {
     }
     Ok(())
 }
+
+/// Pages show pull request descriptions written by anyone, as HTML rendered and sanitized by GitHub.
+/// In case anything slips through, only scripts served by rukiew run, so nothing else can use
+/// rukiew to act on GitHub as the user. Images and videos in descriptions are hosted by GitHub.
+const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; \
+style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; media-src https:; \
+form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 fn header(name: &str, value: &str) -> Header {
     Header::from_bytes(name, value).unwrap()
