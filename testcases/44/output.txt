@@ -1,0 +1,15 @@
+>>> a match arm with so little kept that a word diff is unreadable is shown as the old arm removed and the new arm added
+===lib.rs
+ mod example {
+     fn main() {
+         let reply = match method {
+             Method::Get => pages::respond(url),
+-            Method::Post => pages::Reply {
+-                status: 403,
+-                html: "requests from other websites are refused".to_owned(),
+-                location: None,
+-            },
++            Method::Post => pages::Reply::plain(403, "requests from other websites are refused".to_owned()),
+         };
+     }
+ }

@@ -1,0 +1,11 @@
+>>> extending a method chain keeps the statement's semicolon matched
+===lib.rs
+ mod example {
+     fn main() {
+         let mut response = Response::from_string(reply.html)
+             .with_status_code(reply.status)
+~            .with_header(header("Content-Type", [-"text/html; charset=utf-8"-]{+reply.content_type+}))
+~            {+.with_header(header("Content-Security-Policy", CONTENT_SECURITY_POLICY))+};
+         respond(response);
+     }
+ }

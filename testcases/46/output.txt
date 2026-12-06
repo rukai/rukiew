@@ -1,0 +1,13 @@
+>>> a statement with so little kept that a word diff is unreadable is shown as the old statement removed and the new statement added
+===lib.rs
+ mod example {
+     fn foo() {
+         for pr in prs {
+-            let Some(full) = pr.repository.as_ref().map(|r| &r.name_with_owner) else {
+-                continue;
+-            };
++            let full = &pr.repository.name_with_owner;
+             bar(full);
+         }
+     }
+ }

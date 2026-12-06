@@ -1,0 +1,27 @@
+>>> a multi-line string literal is diffed line by line, its contents keep their whitespace
+===lib.rs
+ mod example {
+     impl Page {
+         fn html(&self) -> String {
+             format!(
+                 r#"<!DOCTYPE html>
+     <html lang="en">
+     <head>
+     <title>{title} - rukiew</title>
+     </head>
+     <body>
++    {checks}
+     <main id="review">{main}</main>
+-    <script>
+-    {SCRIPT}</script>
++    <script src="/app.js"></script>
+     </body>
+     </html>
+     "#,
+                 title = escape(&self.title),
++                checks = self.checks,
+                 main = self.main,
+             )
+         }
+     }
+ }

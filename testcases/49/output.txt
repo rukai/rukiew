@@ -1,0 +1,16 @@
+>>> fields are paired by name: a removed visibility goes inline even after an added comment, and a field that only lost a comment or attribute stays matched
+===lib.rs
+ mod example {
+     pub struct Foo {
+         pub title: String,
++        /// `None` for a deleted account.
+~        [-pub -]author: {+Option<+}Author{+>+},
+-        /// Not provided by a search.
+-        #[serde(default)]
+         pub head_ref_name: String,
+-        pub head_ref_oid: String,
+-        #[serde(default)]
+         pub is_draft: bool,
++        state: PrState,
+     }
+ }

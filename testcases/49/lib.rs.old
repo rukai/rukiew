@@ -1,0 +1,10 @@
+pub struct Foo {
+    pub title: String,
+    pub author: Author,
+    /// Not provided by a search.
+    #[serde(default)]
+    pub head_ref_name: String,
+    pub head_ref_oid: String,
+    #[serde(default)]
+    pub is_draft: bool,
+}

@@ -1,0 +1,13 @@
+>>> a removed visibility is shown inline before the kept code that followed it on its line
+===lib.rs
+ mod example {
+     pub struct Foo {
+         pub number: u64,
+~        [-pub -]author: {+Option<+}Author{+>+},
+         pub url: String,
+     }
+
+~    [-pub -]struct Author {
+~        [-pub -]login: String,
+     }
+ }

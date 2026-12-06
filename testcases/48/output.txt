@@ -1,0 +1,15 @@
+>>> a field whose name is still in the struct was moved, it is not paired with a differently named field
+===lib.rs
+ mod example {
+     pub struct Foo {
+         pub head_ref_name: String,
++        pub head_ref_oid: String,
+         pub url: String,
+-        /// Only provided by [`view`].
+-        #[serde(default)]
+-        pub head_ref_oid: String,
++        /// The description.
++        #[serde(rename = "bodyHTML", default)]
++        pub body_html: String,
+     }
+ }

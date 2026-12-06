@@ -1,0 +1,8 @@
+pub struct Foo {
+    pub number: u64,
+    /// Only provided by a search.
+    pub repository: Option<Repository>,
+    #[serde(default)]
+    pub is_draft: bool,
+    pub url: String,
+}

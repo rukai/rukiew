@@ -1,0 +1,9 @@
+pub struct Foo {
+    pub number: u64,
+    pub author: Author,
+    pub url: String,
+}
+
+pub struct Author {
+    pub login: String,
+}

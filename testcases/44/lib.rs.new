@@ -1,0 +1,6 @@
+fn main() {
+    let reply = match method {
+        Method::Get => pages::respond(url),
+        Method::Post => pages::Reply::plain(403, "requests from other websites are refused".to_owned()),
+    };
+}

@@ -48,15 +48,20 @@ Cargo.lock
 * Code is always shown in the layout of the new version, the old version's line placement is never shown.
   * Removed code is placed where the new layout would have put it.
     If its siblings in the new layout are each on their own row, it gets its own row, otherwise it goes inline next to its neighbour.
+    * Removed code that started a line and was followed on it by kept code, such as a removed `pub`, goes inline directly before that code: `[-pub -]name: String,`.
   * A removed node that spans multiple lines has no new layout to follow, so it keeps its old layout, re-indented to fit its new position.
   * If a statement is so heavily changed that only its frame is unchanged (e.g. `let x =` and `;`) it is shown as the whole old statement removed followed by the whole new statement added.
-    The exact threshold is not decided yet, this is the initial rule.
+  * The same goes for a statement, other than an `if`, `match`, loop or block, or a match arm, that keeps fewer than 60% of its tokens, counting old and new together.
+    Its frame does not count: a `let` pattern or a match arm's pattern.
+    Nor do the contents of its blocks, which are diffed statement by statement, nor elements wholly added to or removed from a kept list, such as the fields of a struct literal, which are shown on their own rows.
+    A match arm whose body is a block on one side only is compared by the value of the block.
 * Formatting only tokens are disregarded when checking for differences.
   These are whitespace, newlines and tokens that rustfmt adds or removes when reformatting, such as trailing commas when a list is split over multiple lines.
 * List separators never create noise in the diff.
   A separator is counted as part of the element added or removed next to it, so it is never marked on its own.
   * When a removed element is given its own row in a vertical list, it is shown with a trailing separator to match its siblings.
     A removed element that is placed inline never gets a trailing separator, we must never produce something like `fn foo(blah: i32,)`.
+    A removed comment or attribute of a kept element is not an element, it never gets a trailing separator.
 * Removed rows always come before added rows.
 
 ### Comments
@@ -82,6 +87,8 @@ Cargo.lock
   `"foo bar baz"` becoming `"foo some thing"` is shown as `"foo [-bar baz-]{+some thing+}"`.
 * When words are only added or only removed, the whitespace separating them from their unchanged neighbour is part of the span.
   It is the trailing whitespace, such as `trim {+surrounding +}whitespace`, unless the span is at the end of the text, in which case it is the leading whitespace, such as `paid {}{+ for {}+}`.
+* A string literal spanning lines in both versions is diffed line by line, with the same rules as a [comment block](#comments).
+  Its lines keep their whitespace, it is content, and are never re-indented.
 * Whitespace inside a string literal is content, not formatting.
   If the words are unchanged but the whitespace between them changed, the whitespace itself is marked, such as `"foo[-  -]{+ +}bar"`.
 * A changed delimiter, such as a raw string gaining a hash or a `b` prefix being added, is marked on its own and the contents are still diffed as words:
@@ -106,6 +113,8 @@ Cargo.lock
   Attribute order can matter, attribute macros and `cfg_attr` are expanded in order.
   * Attributes are compared as written, so `#[derive(A)] #[derive(B)]` becoming `#[derive(A, B)]` is a change even though it means the same thing.
 * Moving an ordered element is shown as a removal at its old position and an addition at its new position.
+* Named fields, of a struct or of a struct literal, are matched by name.
+  A field is only matched with a differently named field, shown as renamed, when neither name is in the other version.
 
 ### Unordered scopes
 
