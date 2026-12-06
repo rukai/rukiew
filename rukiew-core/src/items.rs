@@ -34,6 +34,8 @@ pub struct Item<'a> {
     /// Key used to match unordered items between revisions.
     pub match_key: String,
     pub class: Class,
+    /// A comment block on its own, not attached to any item.
+    pub comment_block: bool,
     /// A module level use statement that is never shown.
     pub hidden_use: bool,
     /// The body of an impl block, trait definition or inline module.
@@ -95,6 +97,7 @@ pub fn classify<'a>(src: &'a Source, elem: &'a Elem, module_level: bool) -> Opti
         key: key.clone(),
         match_key: String::new(),
         class: Class::Unordered,
+        comment_block: false,
         hidden_use: false,
         body: None,
         header: atoms,
@@ -114,6 +117,7 @@ pub fn classify<'a>(src: &'a Source, elem: &'a Elem, module_level: bool) -> Opti
     // a comment block on its own
     if code_start.is_none() {
         item.match_key = format!("comment {key}");
+        item.comment_block = true;
         return Some(item);
     }
 
