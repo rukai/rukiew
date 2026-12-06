@@ -1,0 +1,13 @@
+impl Renderer {
+    fn file(&mut self, id: usize, path: &str) {
+        write!(
+            self.tree,
+            r#"<li class="file"><a href="\#{id}" title="{path}">{path}</a>"#
+        )
+        .unwrap();
+    }
+
+    fn label(&mut self) {
+        self.tree.push_str(b"plain");
+    }
+}

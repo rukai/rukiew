@@ -82,6 +82,8 @@ Cargo.lock
   It is the trailing whitespace, such as `trim {+surrounding +}whitespace`, unless the span is at the end of the text, in which case it is the leading whitespace, such as `paid {}{+ for {}+}`.
 * Whitespace inside a string literal is content, not formatting.
   If the words are unchanged but the whitespace between them changed, the whitespace itself is marked, such as `"foo[-  -]{+ +}bar"`.
+* A changed delimiter, such as a raw string gaining a hash or a `b` prefix being added, is marked on its own and the contents are still diffed as words:
+  `r#"foo bar"#` becoming `r##"foo baz"##` is shown as `[-r#"-]{+r##"+}foo [-bar-]{+baz+}[-"#-]{+"##+}`.
 
 ### Ordering
 

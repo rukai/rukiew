@@ -133,13 +133,14 @@ fn split_literal(text: &str) -> Option<(&str, &str, &str)> {
 }
 
 /// Word diff two string literal tokens.
+/// A changed prefix or suffix, such as a raw string gaining a hash, is marked on its own.
 pub fn diff_literal(old: &str, new: &str) -> Vec<Span> {
     let mut out = Vec::new();
     match (split_literal(old), split_literal(new)) {
-        (Some((op, oc, os)), Some((np, nc, ns))) if op == np && os == ns => {
-            push(&mut out, SpanKind::Unchanged, np);
+        (Some((op, oc, os)), Some((np, nc, ns))) => {
+            delimiter(op, np, &mut out);
             diff(oc, nc, &mut out);
-            push(&mut out, SpanKind::Unchanged, ns);
+            delimiter(os, ns, &mut out);
         }
         _ => {
             push(&mut out, SpanKind::Removed, old);
@@ -147,6 +148,15 @@ pub fn diff_literal(old: &str, new: &str) -> Vec<Span> {
         }
     }
     out
+}
+
+fn delimiter(old: &str, new: &str, out: &mut Vec<Span>) {
+    if old == new {
+        push(out, SpanKind::Unchanged, new);
+    } else {
+        push(out, SpanKind::Removed, old);
+        push(out, SpanKind::Added, new);
+    }
 }
 
 /// The marker of a line comment, such as `//`, `///` or `//!`.
