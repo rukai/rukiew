@@ -1,8 +1,10 @@
-//! Pull requests on GitHub, read through the GitHub CLI `gh`.
+//! Pull requests on GitHub, read through GitHub's GraphQL API and acted on through the GitHub CLI `gh`.
 //!
 //! `gh` handles authentication, so there is no login flow of our own:
 //! the user only needs to have run `gh auth login`.
-//! Every command names its repo explicitly as `owner/name`, so none depend on the current directory.
+//! Queries are sent to the API directly with the token `gh` holds, see [`graphql`]: running `gh` for
+//! every query costs a process start, a token lookup and a new connection each time.
+//! Every query and command names its repo explicitly as `owner/name`, so none depend on the current directory.
 //! The commits of a pull request are fetched into the registered local clone with `git` when they
 //! are not already there. No local refs are created and the working tree is never touched.
 //!
@@ -10,6 +12,7 @@
 
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::{LazyLock, Mutex};
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -323,12 +326,7 @@ pub struct Revisions {
 }
 
 async fn run(program: &str, dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>> {
-    // a GraphQL query is long, shown only up to its first line break
-    let shown: Vec<&str> = args
-        .iter()
-        .map(|a| a.split_once('\n').map_or(*a, |(first, _)| first))
-        .collect();
-    let shown = shown.join(" ");
+    let shown = args.join(" ");
     let mut command = Command::new(program);
     command.args(args).stdin(Stdio::null());
     if let Some(dir) = dir {
@@ -358,25 +356,55 @@ async fn run(program: &str, dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>
     Ok(output.stdout)
 }
 
-async fn gh_json<T: for<'de> Deserialize<'de>>(args: &[&str]) -> Result<T> {
-    let out = run("gh", None, args).await?;
-    serde_json::from_slice(&out).context("failed to read the output of gh")
-}
-
 async fn git_line(dir: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&run("git", Some(dir), args).await?)
         .trim()
         .to_owned())
 }
 
+/// The client for GitHub's API, kept for the life of rukiew so connections are reused between queries.
+static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        // GitHub refuses requests without a user agent
+        .user_agent(concat!("rukiew/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .expect("the TLS backend is available")
+});
+
+/// The token `gh` is logged in with, looked up once, see [`token`].
+static TOKEN: Mutex<Option<String>> = Mutex::new(None);
+
+/// The token to call GitHub's API with, from `gh auth token`.
+/// `refresh` looks it up again, for when GitHub no longer accepts the one looked up before,
+/// such as after `gh auth refresh`.
+async fn token(refresh: bool) -> Result<String> {
+    if !refresh && let Some(token) = TOKEN.lock().unwrap().clone() {
+        return Ok(token);
+    }
+    let out = run("gh", None, &["auth", "token"]).await?;
+    let token = String::from_utf8(out)
+        .context("`gh auth token` printed something other than a token")?
+        .trim()
+        .to_owned();
+    *TOKEN.lock().unwrap() = Some(token.clone());
+    Ok(token)
+}
+
 /// Run a GraphQL query, returning its `data`. The query can use the [`PR_FIELDS`] fragment.
+/// Every variable is a string.
 async fn graphql<T: for<'de> Deserialize<'de>>(
     query: &str,
     variables: &[(&str, &str)],
 ) -> Result<T> {
     #[derive(Deserialize)]
     struct Response<T> {
-        data: T,
+        data: Option<T>,
+        #[serde(default)]
+        errors: Vec<Error>,
+    }
+    #[derive(Deserialize)]
+    struct Error {
+        message: String,
     }
     // GraphQL refuses a query defining a fragment it does not use
     let fragment = if query.contains("...Pr") {
@@ -384,15 +412,48 @@ async fn graphql<T: for<'de> Deserialize<'de>>(
     } else {
         ""
     };
-    let query = format!("query={fragment}{query}");
-    let variables: Vec<String> = variables.iter().map(|(k, v)| format!("{k}={v}")).collect();
-    let mut args = vec!["api", "graphql", "-f", &query];
-    for variable in &variables {
-        // -f, unlike -F, never turns a value into a number or boolean
-        args.extend(["-f", variable]);
+    let body = serde_json::json!({
+        "query": format!("{fragment}{query}"),
+        "variables": variables
+            .iter()
+            .map(|(k, v)| (k.to_string(), serde_json::Value::from(*v)))
+            .collect::<serde_json::Map<_, _>>(),
+    });
+    let send = async |token: &str| {
+        CLIENT
+            .post("https://api.github.com/graphql")
+            .bearer_auth(token)
+            .json(&body)
+            .send()
+            .await
+            .context("failed to reach GitHub")
+    };
+    let span = tracing::info_span!("github api", status = tracing::field::Empty);
+    let response = async {
+        let response = send(&token(false).await?).await?;
+        if response.status() != reqwest::StatusCode::UNAUTHORIZED {
+            return Ok(response);
+        }
+        send(&token(true).await?).await
     }
-    let response: Response<T> = gh_json(&args).await?;
-    Ok(response.data)
+    .instrument(span.clone())
+    .await?;
+    span.record("status", response.status().as_u16());
+    let status = response.status();
+    let text = response
+        .text()
+        .await
+        .context("failed to read GitHub's response")?;
+    if !status.is_success() {
+        bail!("GitHub's API answered {status}: {}", text.trim());
+    }
+    let response: Response<T> =
+        serde_json::from_str(&text).context("failed to read GitHub's response")?;
+    if !response.errors.is_empty() {
+        let messages: Vec<String> = response.errors.into_iter().map(|e| e.message).collect();
+        bail!("GitHub's API refused the query: {}", messages.join(", "));
+    }
+    response.data.context("GitHub's API answered without data")
 }
 
 fn split_repo(name_with_owner: &str) -> Result<(&str, &str)> {
@@ -657,12 +718,24 @@ query($owner: String!, $name: String!) {
 #[tracing::instrument(name = "github: is fork", skip_all)]
 pub async fn is_fork(name_with_owner: &str) -> Result<bool> {
     #[derive(Deserialize)]
+    struct Data {
+        repository: Repo,
+    }
+    #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Repo {
         is_fork: bool,
     }
-    let repo: Repo = gh_json(&["repo", "view", name_with_owner, "--json", "isFork"]).await?;
-    Ok(repo.is_fork)
+    let (owner, name) = split_repo(name_with_owner)?;
+    let data: Data = graphql(
+        r#"
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { isFork }
+}"#,
+        &[("owner", owner), ("name", name)],
+    )
+    .await?;
+    Ok(data.repository.is_fork)
 }
 
 /// Make the commits of a pull request, as given by [`view`], available in the local clone at `dir`,
