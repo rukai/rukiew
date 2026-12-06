@@ -14,6 +14,12 @@ cargo test
 cargo fmt --all
 ```
 
+## diff logic changes
+
+Whenever you change the parser, diff logic etc.
+First add at least one test case that passes with the existing bad behaviour.
+Then commit that change, and proceed with your fix.
+
 ## Design
 
 Make sure to look at design.md

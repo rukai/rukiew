@@ -1,0 +1,19 @@
+===lib.rs
+ mod example {
+     impl Renderer {
+         fn file(&mut self, id: usize, path: &str) {
+             write!(
+                 self.tree,
+             >>> real world example, from this repository: a raw string gained a hash so it could contain `"#`
+             >>> the changed delimiters are marked on their own and the contents are still diffed as words
+~                [-r#"-]{+r##"+}<li class="file"><a [-href="\#{id}"-]{+href="#{id}"+} title="{path}">{path}</a>[-"#-]{+"##+}
+             )
+             .unwrap();
+         }
+
+         fn label(&mut self) {
+             >>> a changed prefix with unchanged contents only marks the prefix
+~            self.tree.push_str([-b"-]{+br"+}plain");
+         }
+     }
+ }
