@@ -2,7 +2,7 @@
 //!
 //! `gh` handles authentication, so there is no login flow of our own:
 //! the user only needs to have run `gh auth login`.
-//! Queries are sent to the API directly with the token `gh` holds, see [`graphql`]: running `gh` for
+//! Queries are sent to the API directly with the token `gh` holds, see [`Github::graphql`]: running `gh` for
 //! every query costs a process start, a token lookup and a new connection each time.
 //! Every query and command names its repo explicitly as `owner/name`, so none depend on the current directory.
 //! The commits of a pull request are fetched into the registered local clone with `git` when they
@@ -12,7 +12,7 @@
 
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::{LazyLock, Mutex};
+use std::sync::Mutex;
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -30,7 +30,7 @@ fragment Pr on PullRequest {
 }
 "#;
 
-/// The fields of a pull request only fetched by [`view`] and [`checks`]. Fetching every check is too
+/// The fields of a pull request only fetched by [`Github::view`] and [`Github::checks`]. Fetching every check is too
 /// slow for a list of pull requests, GitHub times out.
 const CHECK_FIELDS: &str = r#"
   checks: commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
@@ -67,13 +67,13 @@ pub struct PullRequest {
     /// Whether CI is failing on the head commit.
     #[serde(rename = "commits", deserialize_with = "ci_failing")]
     ci_failing: bool,
-    /// The CI checks of the head commit. Only provided by [`view`].
+    /// The CI checks of the head commit. Only provided by [`Github::view`].
     #[serde(default, deserialize_with = "head_checks")]
     pub checks: Vec<Check>,
-    /// The description, rendered and sanitized by GitHub. Only provided by [`view`].
+    /// The description, rendered and sanitized by GitHub. Only provided by [`Github::view`].
     #[serde(rename = "bodyHTML", default)]
     pub body_html: String,
-    /// The current tip of the base branch, `None` if it was deleted. Only provided by [`view`].
+    /// The current tip of the base branch, `None` if it was deleted. Only provided by [`Github::view`].
     #[serde(rename = "baseRef", default, deserialize_with = "ref_target")]
     base_tip: Option<String>,
 }
@@ -296,7 +296,7 @@ fn head_checks<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Check>, D::
     Ok(rollup.map(|r| r.contexts.nodes).unwrap_or_default())
 }
 
-/// What the user can do to a pull request from its review page, see [`act`].
+/// What the user can do to a pull request from its review page, see [`Github::act`].
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Action {
@@ -362,98 +362,109 @@ async fn git_line(dir: &Path, args: &[&str]) -> Result<String> {
         .to_owned())
 }
 
-/// The client for GitHub's API, kept for the life of rukiew so connections are reused between queries.
-static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
-    reqwest::Client::builder()
-        // GitHub refuses requests without a user agent
-        .user_agent(concat!("rukiew/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .expect("the TLS backend is available")
-});
-
-/// The token `gh` is logged in with, looked up once, see [`token`].
-static TOKEN: Mutex<Option<String>> = Mutex::new(None);
-
-/// The token to call GitHub's API with, from `gh auth token`.
-/// `refresh` looks it up again, for when GitHub no longer accepts the one looked up before,
-/// such as after `gh auth refresh`.
-async fn token(refresh: bool) -> Result<String> {
-    if !refresh && let Some(token) = TOKEN.lock().unwrap().clone() {
-        return Ok(token);
-    }
-    let out = run("gh", None, &["auth", "token"]).await?;
-    let token = String::from_utf8(out)
-        .context("`gh auth token` printed something other than a token")?
-        .trim()
-        .to_owned();
-    *TOKEN.lock().unwrap() = Some(token.clone());
-    Ok(token)
+/// The connection to GitHub's API, kept for the life of rukiew and shared by every request, so
+/// connections are reused between queries and the token is only looked up once.
+pub struct Github {
+    client: reqwest::Client,
+    /// The token `gh` is logged in with, once looked up, see [`Github::token`].
+    token: Mutex<Option<String>>,
 }
 
-/// Run a GraphQL query, returning its `data`. The query can use the [`PR_FIELDS`] fragment.
-/// Every variable is a string.
-async fn graphql<T: for<'de> Deserialize<'de>>(
-    query: &str,
-    variables: &[(&str, &str)],
-) -> Result<T> {
-    #[derive(Deserialize)]
-    struct Response<T> {
-        data: Option<T>,
-        #[serde(default)]
-        errors: Vec<Error>,
+impl Github {
+    pub fn new() -> Result<Github> {
+        let client = reqwest::Client::builder()
+            // GitHub refuses requests without a user agent
+            .user_agent(concat!("rukiew/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .context("failed to set up the client for GitHub's API")?;
+        Ok(Github {
+            client,
+            token: Mutex::new(None),
+        })
     }
-    #[derive(Deserialize)]
-    struct Error {
-        message: String,
-    }
-    // GraphQL refuses a query defining a fragment it does not use
-    let fragment = if query.contains("...Pr") {
-        PR_FIELDS
-    } else {
-        ""
-    };
-    let body = serde_json::json!({
-        "query": format!("{fragment}{query}"),
-        "variables": variables
-            .iter()
-            .map(|(k, v)| (k.to_string(), serde_json::Value::from(*v)))
-            .collect::<serde_json::Map<_, _>>(),
-    });
-    let send = async |token: &str| {
-        CLIENT
-            .post("https://api.github.com/graphql")
-            .bearer_auth(token)
-            .json(&body)
-            .send()
-            .await
-            .context("failed to reach GitHub")
-    };
-    let span = tracing::info_span!("github api", status = tracing::field::Empty);
-    let response = async {
-        let response = send(&token(false).await?).await?;
-        if response.status() != reqwest::StatusCode::UNAUTHORIZED {
-            return Ok(response);
+
+    /// The token to call GitHub's API with, from `gh auth token`.
+    /// `refresh` looks it up again, for when GitHub no longer accepts the one looked up before,
+    /// such as after `gh auth refresh`.
+    async fn token(&self, refresh: bool) -> Result<String> {
+        if !refresh && let Some(token) = self.token.lock().unwrap().clone() {
+            return Ok(token);
         }
-        send(&token(true).await?).await
+        let out = run("gh", None, &["auth", "token"]).await?;
+        let token = String::from_utf8(out)
+            .context("`gh auth token` printed something other than a token")?
+            .trim()
+            .to_owned();
+        *self.token.lock().unwrap() = Some(token.clone());
+        Ok(token)
     }
-    .instrument(span.clone())
-    .await?;
-    span.record("status", response.status().as_u16());
-    let status = response.status();
-    let text = response
-        .text()
-        .await
-        .context("failed to read GitHub's response")?;
-    if !status.is_success() {
-        bail!("GitHub's API answered {status}: {}", text.trim());
+
+    /// Run a GraphQL query, returning its `data`. The query can use the [`PR_FIELDS`] fragment.
+    /// Every variable is a string.
+    async fn graphql<T: for<'de> Deserialize<'de>>(
+        &self,
+        query: &str,
+        variables: &[(&str, &str)],
+    ) -> Result<T> {
+        #[derive(Deserialize)]
+        struct Response<T> {
+            data: Option<T>,
+            #[serde(default)]
+            errors: Vec<Error>,
+        }
+        #[derive(Deserialize)]
+        struct Error {
+            message: String,
+        }
+        // GraphQL refuses a query defining a fragment it does not use
+        let fragment = if query.contains("...Pr") {
+            PR_FIELDS
+        } else {
+            ""
+        };
+        let body = serde_json::json!({
+            "query": format!("{fragment}{query}"),
+            "variables": variables
+                .iter()
+                .map(|(k, v)| (k.to_string(), serde_json::Value::from(*v)))
+                .collect::<serde_json::Map<_, _>>(),
+        });
+        let send = async |token: &str| {
+            self.client
+                .post("https://api.github.com/graphql")
+                .bearer_auth(token)
+                .json(&body)
+                .send()
+                .await
+                .context("failed to reach GitHub")
+        };
+        let span = tracing::info_span!("github api", status = tracing::field::Empty);
+        let response = async {
+            let response = send(&self.token(false).await?).await?;
+            if response.status() != reqwest::StatusCode::UNAUTHORIZED {
+                return Ok(response);
+            }
+            send(&self.token(true).await?).await
+        }
+        .instrument(span.clone())
+        .await?;
+        span.record("status", response.status().as_u16());
+        let status = response.status();
+        let text = response
+            .text()
+            .await
+            .context("failed to read GitHub's response")?;
+        if !status.is_success() {
+            bail!("GitHub's API answered {status}: {}", text.trim());
+        }
+        let response: Response<T> =
+            serde_json::from_str(&text).context("failed to read GitHub's response")?;
+        if !response.errors.is_empty() {
+            let messages: Vec<String> = response.errors.into_iter().map(|e| e.message).collect();
+            bail!("GitHub's API refused the query: {}", messages.join(", "));
+        }
+        response.data.context("GitHub's API answered without data")
     }
-    let response: Response<T> =
-        serde_json::from_str(&text).context("failed to read GitHub's response")?;
-    if !response.errors.is_empty() {
-        let messages: Vec<String> = response.errors.into_iter().map(|e| e.message).collect();
-        bail!("GitHub's API refused the query: {}", messages.join(", "));
-    }
-    response.data.context("GitHub's API answered without data")
 }
 
 fn split_repo(name_with_owner: &str) -> Result<(&str, &str)> {
@@ -462,138 +473,7 @@ fn split_repo(name_with_owner: &str) -> Result<(&str, &str)> {
         .with_context(|| format!("{name_with_owner} is not of the form owner/name"))
 }
 
-/// The open pull requests on all of GitHub created by the user, and those requesting the user's review.
-#[tracing::instrument(name = "github: my pull requests", skip_all)]
-pub async fn mine() -> Result<Mine> {
-    #[derive(Deserialize)]
-    struct Data {
-        authored: Nodes<PullRequest>,
-        requested: Nodes<PullRequest>,
-    }
-    let data: Data = graphql(
-        r#"
-query($authored: String!, $requested: String!) {
-  authored: search(query: $authored, type: ISSUE, first: 100) { nodes { ...Pr } }
-  requested: search(query: $requested, type: ISSUE, first: 100) { nodes { ...Pr } }
-}"#,
-        &[
-            ("authored", "is:pr is:open author:@me sort:updated-desc"),
-            (
-                "requested",
-                "is:pr is:open review-requested:@me sort:updated-desc",
-            ),
-        ],
-    )
-    .await?;
-    Ok(Mine {
-        authored: data.authored.nodes,
-        review_requested: data.requested.nodes,
-    })
-}
-
-/// The open and the recently merged pull requests of a repo, most recently updated first.
-#[tracing::instrument(name = "github: repo pull requests", skip_all)]
-pub async fn list(name_with_owner: &str) -> Result<Vec<PullRequest>> {
-    let (owner, name) = split_repo(name_with_owner)?;
-    // each is a network round trip, run them side by side
-    let (open, merged) = tokio::join!(
-        pull_requests(owner, name, "OPEN", OPEN_LIMIT),
-        pull_requests(owner, name, "MERGED", MERGED_LIMIT),
-    );
-    let mut prs = open?;
-    prs.extend(merged?);
-    // timestamps are all in the same ISO 8601 form, so they sort as text
-    prs.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-    Ok(prs)
-}
-
-/// The most recently updated pull requests of a repo in the given state, such as `OPEN`.
-async fn pull_requests(
-    owner: &str,
-    name: &str,
-    state: &str,
-    limit: usize,
-) -> Result<Vec<PullRequest>> {
-    #[derive(Deserialize)]
-    struct Data {
-        repository: Repo,
-    }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Repo {
-        pull_requests: Page,
-    }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Page {
-        nodes: Vec<PullRequest>,
-        page_info: PageInfo,
-    }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct PageInfo {
-        has_next_page: bool,
-        end_cursor: Option<String>,
-    }
-    let mut prs = Vec::new();
-    let mut after: Option<String> = None;
-    while prs.len() < limit {
-        let first = PAGE_SIZE.min(limit - prs.len());
-        let query = format!(
-            r#"
-query($owner: String!, $name: String!, $after: String) {{
-  repository(owner: $owner, name: $name) {{
-    pullRequests(states: {state}, first: {first}, after: $after, orderBy: {{field: UPDATED_AT, direction: DESC}}) {{
-      nodes {{ ...Pr }}
-      pageInfo {{ hasNextPage endCursor }}
-    }}
-  }}
-}}"#
-        );
-        let mut variables = vec![("owner", owner), ("name", name)];
-        if let Some(after) = &after {
-            variables.push(("after", after));
-        }
-        let data: Data = graphql(&query, &variables).await?;
-        let page = data.repository.pull_requests;
-        prs.extend(page.nodes);
-        match page.page_info.end_cursor {
-            Some(cursor) if page.page_info.has_next_page => after = Some(cursor),
-            _ => break,
-        }
-    }
-    Ok(prs)
-}
-
-/// A single pull request, with its description, CI checks and the tip of its base branch.
-#[tracing::instrument(name = "github: pull request", skip_all)]
-pub async fn view(name_with_owner: &str, number: u64) -> Result<PullRequest> {
-    #[derive(Deserialize)]
-    struct Data {
-        repository: Repo,
-    }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Repo {
-        pull_request: PullRequest,
-    }
-    let (owner, name) = split_repo(name_with_owner)?;
-    let data: Data = graphql(
-        &format!(
-            r#"
-query($owner: String!, $name: String!) {{
-  repository(owner: $owner, name: $name) {{ pullRequest(number: {number}) {{
-    ...Pr bodyHTML baseRef {{ target {{ oid }} }} {CHECK_FIELDS}
-  }} }}
-}}"#
-        ),
-        &[("owner", owner), ("name", name)],
-    )
-    .await?;
-    Ok(data.repository.pull_request)
-}
-
-/// The latest commit of a pull request and its CI checks, see [`checks`].
+/// The latest commit of a pull request and its CI checks, see [`Github::checks`].
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Head {
@@ -609,20 +489,155 @@ impl Head {
     }
 }
 
-/// The latest commit of a pull request and its CI checks, cheaper to fetch than [`view`].
-#[tracing::instrument(name = "github: checks", skip_all)]
-pub async fn checks(name_with_owner: &str, number: u64) -> Result<Head> {
-    #[derive(Deserialize)]
-    struct Data {
-        repository: Repo,
+impl Github {
+    /// The open pull requests on all of GitHub created by the user, and those requesting the user's review.
+    #[tracing::instrument(name = "github: my pull requests", skip_all)]
+    pub async fn mine(&self) -> Result<Mine> {
+        #[derive(Deserialize)]
+        struct Data {
+            authored: Nodes<PullRequest>,
+            requested: Nodes<PullRequest>,
+        }
+        let data: Data = self
+            .graphql(
+                r#"
+query($authored: String!, $requested: String!) {
+  authored: search(query: $authored, type: ISSUE, first: 100) { nodes { ...Pr } }
+  requested: search(query: $requested, type: ISSUE, first: 100) { nodes { ...Pr } }
+}"#,
+                &[
+                    ("authored", "is:pr is:open author:@me sort:updated-desc"),
+                    (
+                        "requested",
+                        "is:pr is:open review-requested:@me sort:updated-desc",
+                    ),
+                ],
+            )
+            .await?;
+        Ok(Mine {
+            authored: data.authored.nodes,
+            review_requested: data.requested.nodes,
+        })
     }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Repo {
-        pull_request: Head,
+
+    /// The open and the recently merged pull requests of a repo, most recently updated first.
+    #[tracing::instrument(name = "github: repo pull requests", skip_all)]
+    pub async fn list(&self, name_with_owner: &str) -> Result<Vec<PullRequest>> {
+        let (owner, name) = split_repo(name_with_owner)?;
+        // each is a network round trip, run them side by side
+        let (open, merged) = tokio::join!(
+            self.pull_requests(owner, name, "OPEN", OPEN_LIMIT),
+            self.pull_requests(owner, name, "MERGED", MERGED_LIMIT),
+        );
+        let mut prs = open?;
+        prs.extend(merged?);
+        // timestamps are all in the same ISO 8601 form, so they sort as text
+        prs.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        Ok(prs)
     }
-    let (owner, name) = split_repo(name_with_owner)?;
-    let data: Data = graphql(
+
+    /// The most recently updated pull requests of a repo in the given state, such as `OPEN`.
+    async fn pull_requests(
+        &self,
+        owner: &str,
+        name: &str,
+        state: &str,
+        limit: usize,
+    ) -> Result<Vec<PullRequest>> {
+        #[derive(Deserialize)]
+        struct Data {
+            repository: Repo,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Repo {
+            pull_requests: Page,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Page {
+            nodes: Vec<PullRequest>,
+            page_info: PageInfo,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct PageInfo {
+            has_next_page: bool,
+            end_cursor: Option<String>,
+        }
+        let mut prs = Vec::new();
+        let mut after: Option<String> = None;
+        while prs.len() < limit {
+            let first = PAGE_SIZE.min(limit - prs.len());
+            let query = format!(
+                r#"
+query($owner: String!, $name: String!, $after: String) {{
+  repository(owner: $owner, name: $name) {{
+    pullRequests(states: {state}, first: {first}, after: $after, orderBy: {{field: UPDATED_AT, direction: DESC}}) {{
+      nodes {{ ...Pr }}
+      pageInfo {{ hasNextPage endCursor }}
+    }}
+  }}
+}}"#
+            );
+            let mut variables = vec![("owner", owner), ("name", name)];
+            if let Some(after) = &after {
+                variables.push(("after", after));
+            }
+            let data: Data = self.graphql(&query, &variables).await?;
+            let page = data.repository.pull_requests;
+            prs.extend(page.nodes);
+            match page.page_info.end_cursor {
+                Some(cursor) if page.page_info.has_next_page => after = Some(cursor),
+                _ => break,
+            }
+        }
+        Ok(prs)
+    }
+
+    /// A single pull request, with its description, CI checks and the tip of its base branch.
+    #[tracing::instrument(name = "github: pull request", skip_all)]
+    pub async fn view(&self, name_with_owner: &str, number: u64) -> Result<PullRequest> {
+        #[derive(Deserialize)]
+        struct Data {
+            repository: Repo,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Repo {
+            pull_request: PullRequest,
+        }
+        let (owner, name) = split_repo(name_with_owner)?;
+        let data: Data = self
+            .graphql(
+                &format!(
+                    r#"
+query($owner: String!, $name: String!) {{
+  repository(owner: $owner, name: $name) {{ pullRequest(number: {number}) {{
+    ...Pr bodyHTML baseRef {{ target {{ oid }} }} {CHECK_FIELDS}
+  }} }}
+}}"#
+                ),
+                &[("owner", owner), ("name", name)],
+            )
+            .await?;
+        Ok(data.repository.pull_request)
+    }
+
+    /// The latest commit of a pull request and its CI checks, cheaper to fetch than [`Github::view`].
+    #[tracing::instrument(name = "github: checks", skip_all)]
+    pub async fn checks(&self, name_with_owner: &str, number: u64) -> Result<Head> {
+        #[derive(Deserialize)]
+        struct Data {
+            repository: Repo,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Repo {
+            pull_request: Head,
+        }
+        let (owner, name) = split_repo(name_with_owner)?;
+        let data: Data = self.graphql(
         &format!(
             r#"
 query($owner: String!, $name: String!) {{
@@ -632,113 +647,117 @@ query($owner: String!, $name: String!) {{
         &[("owner", owner), ("name", name)],
     )
     .await?;
-    Ok(data.repository.pull_request)
-}
-
-/// Act on a pull request, leaving `feedback` as the review's body or as a comment.
-/// Requesting changes and commenting need feedback, the rest do not.
-/// `head` is the commit the user reviewed: merging is refused when newer commits were pushed since.
-#[tracing::instrument(name = "github: act", skip_all)]
-pub async fn act(
-    name_with_owner: &str,
-    number: u64,
-    action: Action,
-    feedback: &str,
-    head: &str,
-) -> Result<()> {
-    let feedback = feedback.trim();
-    if feedback.is_empty() && matches!(action, Action::RequestChanges | Action::Comment) {
-        bail!("write some feedback first");
+        Ok(data.repository.pull_request)
     }
-    let number = number.to_string();
-    let gh = async |command: &str, extra: &[&str]| -> Result<()> {
-        let mut args = vec!["pr", command, &number, "--repo", name_with_owner];
-        args.extend(extra);
-        run("gh", None, &args).await.map(drop)
-    };
-    // `--flag=` so feedback starting with `-` is not taken for a flag
-    let body = format!("--body={feedback}");
-    let body: &[&str] = if feedback.is_empty() { &[] } else { &[&body] };
-    match action {
-        Action::Close => {
-            let comment = format!("--comment={feedback}");
-            let comment: &[&str] = if feedback.is_empty() {
-                &[]
-            } else {
-                &[&comment]
-            };
-            gh("close", comment).await
+
+    /// Act on a pull request, leaving `feedback` as the review's body or as a comment.
+    /// Requesting changes and commenting need feedback, the rest do not.
+    /// `head` is the commit the user reviewed: merging is refused when newer commits were pushed since.
+    #[tracing::instrument(name = "github: act", skip_all)]
+    pub async fn act(
+        &self,
+        name_with_owner: &str,
+        number: u64,
+        action: Action,
+        feedback: &str,
+        head: &str,
+    ) -> Result<()> {
+        let feedback = feedback.trim();
+        if feedback.is_empty() && matches!(action, Action::RequestChanges | Action::Comment) {
+            bail!("write some feedback first");
         }
-        Action::RequestChanges => gh("review", &[&["--request-changes"], body].concat()).await,
-        Action::Comment => gh("review", &[&["--comment"], body].concat()).await,
-        Action::Approve => gh("review", &[&["--approve"], body].concat()).await,
-        Action::Merge => {
-            let method = merge_method(name_with_owner).await?;
-            gh("merge", &[method, "--match-head-commit", head]).await?;
-            // after merging, so a failed merge leaves no comment behind
-            if !feedback.is_empty() {
-                gh("comment", body)
-                    .await
-                    .context("merged, but failed to leave the feedback")?;
+        let number = number.to_string();
+        let gh = async |command: &str, extra: &[&str]| -> Result<()> {
+            let mut args = vec!["pr", command, &number, "--repo", name_with_owner];
+            args.extend(extra);
+            run("gh", None, &args).await.map(drop)
+        };
+        // `--flag=` so feedback starting with `-` is not taken for a flag
+        let body = format!("--body={feedback}");
+        let body: &[&str] = if feedback.is_empty() { &[] } else { &[&body] };
+        match action {
+            Action::Close => {
+                let comment = format!("--comment={feedback}");
+                let comment: &[&str] = if feedback.is_empty() {
+                    &[]
+                } else {
+                    &[&comment]
+                };
+                gh("close", comment).await
             }
-            Ok(())
+            Action::RequestChanges => gh("review", &[&["--request-changes"], body].concat()).await,
+            Action::Comment => gh("review", &[&["--comment"], body].concat()).await,
+            Action::Approve => gh("review", &[&["--approve"], body].concat()).await,
+            Action::Merge => {
+                let method = self.merge_method(name_with_owner).await?;
+                gh("merge", &[method, "--match-head-commit", head]).await?;
+                // after merging, so a failed merge leaves no comment behind
+                if !feedback.is_empty() {
+                    gh("comment", body)
+                        .await
+                        .context("merged, but failed to leave the feedback")?;
+                }
+                Ok(())
+            }
         }
     }
-}
 
-/// The `gh pr merge` flag for the merge method GitHub offers the user first on the repo.
-#[tracing::instrument(name = "github: merge method", skip_all)]
-async fn merge_method(name_with_owner: &str) -> Result<&'static str> {
-    #[derive(Deserialize)]
-    struct Data {
-        repository: Repo,
-    }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Repo {
-        viewer_default_merge_method: String,
-    }
-    let (owner, name) = split_repo(name_with_owner)?;
-    let data: Data = graphql(
-        r#"
+    /// The `gh pr merge` flag for the merge method GitHub offers the user first on the repo.
+    #[tracing::instrument(name = "github: merge method", skip_all)]
+    async fn merge_method(&self, name_with_owner: &str) -> Result<&'static str> {
+        #[derive(Deserialize)]
+        struct Data {
+            repository: Repo,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Repo {
+            viewer_default_merge_method: String,
+        }
+        let (owner, name) = split_repo(name_with_owner)?;
+        let data: Data = self
+            .graphql(
+                r#"
 query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) { viewerDefaultMergeMethod }
 }"#,
-        &[("owner", owner), ("name", name)],
-    )
-    .await?;
-    Ok(match data.repository.viewer_default_merge_method.as_str() {
-        "SQUASH" => "--squash",
-        "REBASE" => "--rebase",
-        _ => "--merge",
-    })
-}
+                &[("owner", owner), ("name", name)],
+            )
+            .await?;
+        Ok(match data.repository.viewer_default_merge_method.as_str() {
+            "SQUASH" => "--squash",
+            "REBASE" => "--rebase",
+            _ => "--merge",
+        })
+    }
 
-/// Whether a repo is a fork of another repo on GitHub.
-#[tracing::instrument(name = "github: is fork", skip_all)]
-pub async fn is_fork(name_with_owner: &str) -> Result<bool> {
-    #[derive(Deserialize)]
-    struct Data {
-        repository: Repo,
-    }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Repo {
-        is_fork: bool,
-    }
-    let (owner, name) = split_repo(name_with_owner)?;
-    let data: Data = graphql(
-        r#"
+    /// Whether a repo is a fork of another repo on GitHub.
+    #[tracing::instrument(name = "github: is fork", skip_all)]
+    pub async fn is_fork(&self, name_with_owner: &str) -> Result<bool> {
+        #[derive(Deserialize)]
+        struct Data {
+            repository: Repo,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Repo {
+            is_fork: bool,
+        }
+        let (owner, name) = split_repo(name_with_owner)?;
+        let data: Data = self
+            .graphql(
+                r#"
 query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) { isFork }
 }"#,
-        &[("owner", owner), ("name", name)],
-    )
-    .await?;
-    Ok(data.repository.is_fork)
+                &[("owner", owner), ("name", name)],
+            )
+            .await?;
+        Ok(data.repository.is_fork)
+    }
 }
 
-/// Make the commits of a pull request, as given by [`view`], available in the local clone at `dir`,
+/// Make the commits of a pull request, as given by [`Github::view`], available in the local clone at `dir`,
 /// fetching them if needed.
 #[tracing::instrument(name = "github: pull request revisions", skip_all)]
 pub async fn revisions(dir: &Path, name_with_owner: &str, pr: &PullRequest) -> Result<Revisions> {

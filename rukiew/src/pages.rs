@@ -22,10 +22,11 @@
 
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use axum::Router;
-use axum::extract::Path as UrlPath;
+use axum::extract::{Path as UrlPath, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -37,8 +38,13 @@ use crate::{github, html, state};
 const STYLE: &str = include_str!("style.css");
 const SCRIPT: &str = include_str!("app.js");
 
+/// What every request shares, kept for the life of rukiew.
+pub struct App {
+    pub github: github::Github,
+}
+
 /// The routes of every page and request rukiew serves.
-pub fn router() -> Router {
+pub fn router(app: App) -> Router {
     Router::new()
         .route("/", get(home))
         .route("/app.js", get(script))
@@ -54,6 +60,7 @@ pub fn router() -> Router {
         // a branch name can contain `/`, it is percent decoded by axum
         .route("/repo/{owner}/{name}/branch/{*branch}", get(branch))
         .fallback(async || Reply::not_found())
+        .with_state(Arc::new(app))
 }
 
 /// A GitHub repo, as `owner/name`.
@@ -219,7 +226,7 @@ struct MarkedUnit {
 }
 
 /// The body of a POST to `/repo/<owner>/<name>/pr/<number>/action`, sent by the page's script
-/// to act on a pull request on GitHub, see [`github::act`].
+/// to act on a pull request on GitHub, see [`github::Github::act`].
 #[derive(Deserialize)]
 struct ActionRequest {
     action: github::Action,
@@ -285,7 +292,11 @@ async fn mark(body: String) -> Reply {
 }
 
 /// Act on a pull request on GitHub. Answered without a page, the script shows the outcome.
-async fn act(UrlPath(params): UrlPath<Params>, body: String) -> Result<Reply, Reply> {
+async fn act(
+    State(app): State<Arc<App>>,
+    UrlPath(params): UrlPath<Params>,
+    body: String,
+) -> Result<Reply, Reply> {
     let (repo, number) = params.pull_request()?;
     let request = match serde_json::from_str::<ActionRequest>(&body).context("invalid request") {
         Ok(request) => request,
@@ -293,14 +304,15 @@ async fn act(UrlPath(params): UrlPath<Params>, body: String) -> Result<Reply, Re
     };
     // a task of its own, so leaving the page does not stop a merge halfway, before its comment
     let task = tokio::spawn(async move {
-        github::act(
-            &repo.full(),
-            number,
-            request.action,
-            &request.feedback,
-            &request.head,
-        )
-        .await
+        app.github
+            .act(
+                &repo.full(),
+                number,
+                request.action,
+                &request.feedback,
+                &request.head,
+            )
+            .await
     });
     Ok(Reply::done(task.await.map_err(Into::into).and_then(|r| r)))
 }
@@ -338,18 +350,25 @@ async fn failure(repo: Option<&RepoId>, e: anyhow::Error) -> Reply {
     Reply::page(500, page.with_main(&main))
 }
 
-async fn home() -> Reply {
-    respond(None, home_page().await).await
+async fn home(State(app): State<Arc<App>>) -> Reply {
+    respond(None, home_page(&app.github).await).await
 }
 
-async fn repo(UrlPath(params): UrlPath<Params>) -> Result<Reply, Reply> {
+async fn repo(
+    State(app): State<Arc<App>>,
+    UrlPath(params): UrlPath<Params>,
+) -> Result<Reply, Reply> {
     let repo = params.repo()?;
-    Ok(respond(Some(&repo), repo_page(&repo).await).await)
+    Ok(respond(Some(&repo), repo_page(&app.github, &repo).await).await)
 }
 
-async fn pull_request(UrlPath(params): UrlPath<Params>) -> Result<Reply, Reply> {
+async fn pull_request(
+    State(app): State<Arc<App>>,
+    UrlPath(params): UrlPath<Params>,
+) -> Result<Reply, Reply> {
     let (repo, number) = params.pull_request()?;
-    Ok(respond(Some(&repo), pull_request_page(&repo, number).await).await)
+    let page = pull_request_page(&app.github, &repo, number).await;
+    Ok(respond(Some(&repo), page).await)
 }
 
 async fn branch(UrlPath(params): UrlPath<Params>) -> Result<Reply, Reply> {
@@ -453,11 +472,11 @@ impl Page {
 }
 
 #[tracing::instrument(name = "page: pull request", skip_all)]
-async fn pull_request_page(repo: &RepoId, number: u64) -> Result<Page> {
+async fn pull_request_page(github: &github::Github, repo: &RepoId, number: u64) -> Result<Page> {
     let state = state::load()?;
     // the clone is checked while waiting on GitHub
     let full = repo.full();
-    let (dir, pr) = tokio::join!(clone_of(&state, repo), github::view(&full, number));
+    let (dir, pr) = tokio::join!(clone_of(&state, repo), github.view(&full, number));
     let Some(dir) = dir? else {
         return Ok(register_page(repo));
     };
@@ -609,13 +628,13 @@ Run this in the clone, then refresh this page:</p><pre class="command">rukiew --
 }
 
 #[tracing::instrument(name = "page: home", skip_all)]
-async fn home_page() -> Result<Page> {
+async fn home_page(github: &github::Github) -> Result<Page> {
     let state = state::load()?;
     let state = &state;
     let mut page = Page::new("Home", None);
     let mut main = String::new();
     // the registered repos are still useful when GitHub can not be reached
-    match github::mine().await {
+    match github.mine().await {
         Ok(mine) => {
             pr_section(&mut main, "Created by you", &mine.authored, state);
             pr_section(&mut main, "Review requested", &mine.review_requested, state);
@@ -754,9 +773,12 @@ fn any_pending(checks: &[github::Check]) -> bool {
 
 /// The answer to the page's script polling for a pull request's latest commit and its CI checks.
 #[tracing::instrument(name = "page: checks update", skip_all)]
-async fn checks_update(UrlPath(params): UrlPath<Params>) -> Result<Reply, Reply> {
+async fn checks_update(
+    State(app): State<Arc<App>>,
+    UrlPath(params): UrlPath<Params>,
+) -> Result<Reply, Reply> {
     let (repo, number) = params.pull_request()?;
-    Ok(match github::checks(&repo.full(), number).await {
+    Ok(match app.github.checks(&repo.full(), number).await {
         Ok(head) => {
             let json = serde_json::json!({
                 "head": head.head_ref_oid,
@@ -837,7 +859,7 @@ fn updated(pr: &github::PullRequest) -> String {
 }
 
 #[tracing::instrument(name = "page: repo", skip_all)]
-async fn repo_page(repo: &RepoId) -> Result<Page> {
+async fn repo_page(github: &github::Github, repo: &RepoId) -> Result<Page> {
     let state = state::load()?;
     let Some(dir) = clone_of(&state, repo).await? else {
         return Ok(register_page(repo));
@@ -845,7 +867,7 @@ async fn repo_page(repo: &RepoId) -> Result<Page> {
     let branch_dir = dir.clone();
     let full = repo.full();
     let (prs, branches) = tokio::join!(
-        github::list(&full),
+        github.list(&full),
         blocking(move || Ok(rukiew_core::git::branches(&branch_dir)?)),
     );
     let mut page = Page::new(&repo.full(), Some(repo));
