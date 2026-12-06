@@ -6,7 +6,9 @@ use crate::model::{Elision, Hidden, Line, Row, Span, SpanKind};
 const CONTEXT: usize = 3;
 
 fn row(text: &str, kind: SpanKind) -> Row {
-    if text.trim().is_empty() {
+    let text = text.trim_end();
+    // an added or removed blank line is still a change, so it keeps its marker
+    if text.is_empty() && kind == SpanKind::Unchanged {
         return Row::Blank;
     }
     let trimmed = text.trim_start();
@@ -14,7 +16,7 @@ fn row(text: &str, kind: SpanKind) -> Row {
         indent: text.len() - trimmed.len(),
         spans: vec![Span {
             kind,
-            text: trimmed.trim_end().to_owned(),
+            text: trimmed.to_owned(),
         }],
     })
 }

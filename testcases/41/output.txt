@@ -1,14 +1,14 @@
 >>> blank lines in non-Rust files are diffed like any other line
 ===notes.md
 +# Notes
-
++
 +First paragraph.
-
++
 +Second paragraph.
 
 ===todo.md
  * one
-
+-
  * two
-
++
  * three
