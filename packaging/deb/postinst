@@ -1,0 +1,18 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ]; then
+    # start rukiew for every user when they log in
+    systemctl --global enable rukiew.service >/dev/null 2>&1 || true
+
+    # The user who ran `sudo apt install` is logged in already, so (re)start rukiew for them now
+    # rather than at their next login.
+    if [ -n "$SUDO_USER" ] && [ "$SUDO_USER" != "root" ] \
+        && systemctl --user -M "$SUDO_USER@" show-environment >/dev/null 2>&1; then
+        systemctl --user -M "$SUDO_USER@" daemon-reload >/dev/null 2>&1 || true
+        systemctl --user -M "$SUDO_USER@" restart rukiew.service >/dev/null 2>&1 \
+            || echo "rukiew: could not start rukiew.service for $SUDO_USER, it will start at next login"
+    fi
+fi
+
+exit 0

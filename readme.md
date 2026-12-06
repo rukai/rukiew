@@ -6,10 +6,17 @@ Rukiew still presents code to you but does away with line numbers to provide a d
 ## Installation
 
 ```shell
-# the web GUI, run `rukiew` anywhere to open the app in your browser
+# the web GUI, run `rukiew` anywhere to run the web service + open the app in your browser
 cargo install --git https://github.com/rukai/rukiew rukiew
 # the CLI, run `rukiew-cli` in a repository to print the diff
 cargo install --git https://github.com/rukai/rukiew rukiew-cli
+```
+
+If you want the rukiew web service to start automatically when you log in to your machine, you can install the .deb package on apt systems, run the following from the root of this repo:
+
+```shell
+scripts/build-deb.sh
+sudo apt install --reinstall --allow-downgrades -y ./target/debian/rukiew_0.1.0_amd64.deb
 ```
 
 ## web GUI

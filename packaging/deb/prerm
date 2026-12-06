@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+    systemctl --global disable rukiew.service >/dev/null 2>&1 || true
+    # stop rukiew for every user it is running for
+    for uid in $(loginctl list-users --no-legend 2>/dev/null | awk '{print $1}'); do
+        user=$(id -nu "$uid" 2>/dev/null) || continue
+        systemctl --user -M "$user@" stop rukiew.service >/dev/null 2>&1 || true
+    done
+fi
+
+exit 0

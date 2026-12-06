@@ -1,0 +1,14 @@
+[Unit]
+Description=rukiew web GUI for reviewing pull requests
+Documentation=https://github.com/rukai/rukiew
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# A user service, since rukiew acts through the user's `gh` login and stores its state in the user's home.
+ExecStart=/usr/bin/rukiew --no-open
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

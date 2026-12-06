@@ -439,14 +439,14 @@ a.pr:hover {
 /* the status of a pull request, see pr_link in pages.rs */
 .dot {
   flex: none;
-  width: 14px;
-  height: 14px;
+  width: 20px;
+  height: 20px;
   box-sizing: border-box;
   border-radius: 50%;
 }
 
 .dot.s-other { background: #fff; border: 1.5px solid #1f2328; }
-.dot.s-draft { background: #8c959f; }
+.dot.s-draft { background: #d1d9e0; border: 1.5px dashed #8c959f; }
 .dot.s-approved { background: #1a7f37; }
 .dot.s-failing { background: #cf222e; }
 .dot.s-merged { background: #8250df; }
