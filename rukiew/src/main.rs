@@ -77,11 +77,13 @@ async fn main() -> Result<()> {
     }
     highlight::init();
 
-    let app = pages::router()
-        .layer(middleware::from_fn(guard))
-        // the bodies sent by rukiew's pages are small
-        .layer(DefaultBodyLimit::max(1 << 20))
-        .layer(middleware::from_fn(trace_request));
+    let app = pages::router(pages::App {
+        github: github::Github::new()?,
+    })
+    .layer(middleware::from_fn(guard))
+    // the bodies sent by rukiew's pages are small
+    .layer(DefaultBodyLimit::max(1 << 20))
+    .layer(middleware::from_fn(trace_request));
     axum::serve(listener, app)
         .with_graceful_shutdown(stopped())
         .await
@@ -191,11 +193,12 @@ async fn register(path: &Path) -> Result<()> {
         );
     }
     // which are forks decides which repo the clone is listed as, ask GitHub about all of them at once
+    let github = std::sync::Arc::new(github::Github::new()?);
     let lookups: Vec<_> = remotes
         .iter()
         .map(|(_, repo)| {
-            let repo = repo.clone();
-            tokio::spawn(async move { github::is_fork(&repo).await })
+            let (repo, github) = (repo.clone(), github.clone());
+            tokio::spawn(async move { github.is_fork(&repo).await })
         })
         .collect();
     let mut forks: Vec<Option<bool>> = Vec::new();
