@@ -57,6 +57,10 @@ I believe it is very important to review code, hence I built this project, but t
 
 ### Finding out why a page is slow
 
-Run `cargo run --release -p rukiew -- --port 8000 --trace` (stop the systemd service first, or pass `--port`) and load the slow pages.
-Every step of every request is logged to stderr as it finishes, with how long it took: each GitHub query, each `gh` and `git` command, and each step of diffing and rendering.
+Run `cargo run --release -p rukiew -- --port 8000 --trace trace.json` (stop the systemd service first, or pass `--port`) and load the slow pages.
+Open `trace.json` in <https://ui.perfetto.dev> to see each request as a timeline of each GitHub query, each `gh` and `git` command, and each step of diffing and rendering.
+Steps that ran at the same time are shown side by side.
+The file can be opened at any time, rukiew does not need to be stopped first.
+
+Every step is also logged to stderr as it finishes, with how long it took.
 A step's wall time is `time.busy` (running) plus `time.idle` (waiting, such as on GitHub).

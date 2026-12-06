@@ -2,13 +2,14 @@
 //!
 //! `rukiew` starts a web server on localhost and opens the browser to it, see [`pages`] for what it serves.
 //! `rukiew --register` records the local clone of a GitHub repo, so its pull requests and branches can be reviewed.
-//! `rukiew --trace` logs where the time of every request goes, see [`Args::trace`].
+//! `rukiew --trace FILE` records where the time of every request goes, see [`trace`].
 
 mod github;
 mod highlight;
 mod html;
 mod pages;
 mod state;
+mod trace;
 
 use std::path::{Path, PathBuf};
 
@@ -37,17 +38,18 @@ struct Args {
     #[arg(long)]
     no_open: bool,
 
-    /// Log how long each step of every request took to stderr: each GitHub query, each `gh` and
-    /// `git` command, and each step of diffing and rendering, as each step finishes.
-    #[arg(long)]
-    trace: bool,
+    /// Record how long each step of every request took: each GitHub query, each `gh` and `git`
+    /// command, and each step of diffing and rendering. Each step is logged to stderr as it
+    /// finishes, and written to FILE as a timeline to open in https://ui.perfetto.dev.
+    #[arg(long, value_name = "FILE")]
+    trace: Option<PathBuf>,
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
-    if args.trace {
-        start_trace();
+    if let Some(path) = &args.trace {
+        trace::start(path)?;
     }
     if let Some(path) = &args.register {
         return register(path).await;
@@ -87,18 +89,6 @@ async fn main() -> Result<()> {
     axum::serve(listener, app)
         .await
         .context("the web server failed")
-}
-
-/// Log every span to stderr as it closes, with how long it took.
-/// `time.busy` is the time spent running and `time.idle` the time spent waiting, such as on GitHub,
-/// so a step's wall time is their sum. Each line starts with the spans it ran within, outermost first.
-fn start_trace() {
-    tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .with_span_events(tracing_subscriber::fmt::format::FmtSpan::CLOSE)
-        .with_target(false)
-        .compact()
-        .init();
 }
 
 /// The span that every step of handling a request is recorded under.
