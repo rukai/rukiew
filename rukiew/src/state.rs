@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -115,6 +116,16 @@ pub fn load() -> Result<State> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(State::default()),
         Err(e) => Err(e).with_context(|| format!("failed to read {}", path.display())),
     }
+}
+
+/// Change the state and save it. Holds a lock throughout, so changes made by requests handled at
+/// the same time are not lost.
+pub fn update(change: impl FnOnce(&mut State)) -> Result<()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut state = load()?;
+    change(&mut state);
+    save(&state)
 }
 
 /// Write the state, replacing the file in one step so a reader never sees it half written.

@@ -16,11 +16,19 @@
 //! by polling `/repo/<owner>/<name>/pr/<number>/checks`, see [`checks_update`].
 //! The pages' script is served from `/app.js`, as the pages only run scripts served by rukiew, see `main.rs`.
 //! Every page is recomputed on load, so refreshing picks up new changes.
+//!
+//! Requests are handled concurrently. Waiting on `gh` and `git` is async, while diffing and
+//! rendering, which keep a thread busy, run on tokio's blocking threads, see [`blocking`].
 
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use axum::Router;
+use axum::extract::Path as UrlPath;
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
 use serde::Deserialize;
 
 use crate::html::escape;
@@ -28,6 +36,25 @@ use crate::{github, html, state};
 
 const STYLE: &str = include_str!("style.css");
 const SCRIPT: &str = include_str!("app.js");
+
+/// The routes of every page and request rukiew serves.
+pub fn router() -> Router {
+    Router::new()
+        .route("/", get(home))
+        .route("/app.js", get(script))
+        .route("/reviewed", post(mark))
+        .route("/repo/{owner}/{name}", get(repo))
+        .route("/repo/{owner}/{name}/unregister", post(unregister))
+        .route("/repo/{owner}/{name}/pr/{number}", get(pull_request))
+        .route(
+            "/repo/{owner}/{name}/pr/{number}/checks",
+            get(checks_update),
+        )
+        .route("/repo/{owner}/{name}/pr/{number}/action", post(act))
+        // a branch name can contain `/`, it is percent decoded by axum
+        .route("/repo/{owner}/{name}/branch/{*branch}", get(branch))
+        .fallback(async || Reply::not_found())
+}
 
 /// A GitHub repo, as `owner/name`.
 #[derive(Debug, Clone)]
@@ -60,29 +87,23 @@ impl RepoId {
     }
 }
 
-enum View {
-    Home,
-    Repo(RepoId),
-    PullRequest(RepoId, u64),
-    Branch(RepoId, String),
+/// The parts of a URL naming a repo, and within it a pull request or a branch.
+#[derive(Deserialize)]
+struct Params {
+    owner: String,
+    name: String,
+    number: Option<String>,
+    branch: Option<String>,
 }
 
-fn route(url: &str) -> Option<View> {
-    let path = url.split(['?', '#']).next().unwrap_or(url);
-    let path = path.trim_matches('/');
-    if path.is_empty() {
-        return Some(View::Home);
+impl Params {
+    fn repo(&self) -> Result<RepoId, Reply> {
+        RepoId::parse(&self.owner, &self.name).ok_or_else(Reply::not_found)
     }
-    let mut parts = path.splitn(5, '/');
-    if parts.next()? != "repo" {
-        return None;
-    }
-    let repo = RepoId::parse(parts.next()?, parts.next()?)?;
-    match (parts.next(), parts.next()) {
-        (None, _) => Some(View::Repo(repo)),
-        (Some("pr"), Some(number)) => Some(View::PullRequest(repo, number.parse().ok()?)),
-        (Some("branch"), Some(branch)) => Some(View::Branch(repo, percent_decode(branch)?)),
-        _ => None,
+
+    fn pull_request(&self) -> Result<(RepoId, u64), Reply> {
+        let number = self.number.as_deref().and_then(|n| n.parse().ok());
+        Ok((self.repo()?, number.ok_or_else(Reply::not_found)?))
     }
 }
 
@@ -128,6 +149,38 @@ impl Reply {
             ..Reply::page(303, String::new())
         }
     }
+
+    /// The answer to a request made by the pages' script: nothing, or what failed.
+    fn done(result: Result<()>) -> Reply {
+        match result {
+            Ok(()) => Reply::page(204, String::new()),
+            Err(e) => Reply::plain(500, format!("{e:#}")),
+        }
+    }
+}
+
+impl IntoResponse for Reply {
+    fn into_response(self) -> Response {
+        let status = StatusCode::from_u16(self.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        let mut response = (
+            status,
+            [(header::CONTENT_TYPE, self.content_type)],
+            self.html,
+        )
+            .into_response();
+        if let Some(location) = self.location.and_then(|l| l.parse().ok()) {
+            response.headers_mut().insert(header::LOCATION, location);
+        }
+        response
+    }
+}
+
+/// Run work that keeps a thread busy, such as running git synchronously or diffing, on one of
+/// tokio's threads for blocking work, so other requests are still handled meanwhile.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(work).await?
 }
 
 /// The registered clone of a repo can no longer be used, such as when it was deleted.
@@ -167,132 +220,132 @@ struct ActionRequest {
     head: String,
 }
 
-/// The response to a POST request: `/repo/<owner>/<name>/unregister`,
-/// `/repo/<owner>/<name>/pr/<number>/action` or `/reviewed`.
-pub fn respond_post(url: &str, body: &str) -> Reply {
-    let path = url.split(['?', '#']).next().unwrap_or(url);
-    if path == "/reviewed" {
-        return mark(body);
+async fn script() -> Reply {
+    Reply {
+        content_type: "text/javascript; charset=utf-8",
+        ..Reply::page(200, SCRIPT.to_owned())
     }
-    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
-    if let ["repo", owner, name, "pr", number, "action"] = parts[..] {
-        let (Some(repo), Ok(number)) = (RepoId::parse(owner, name), number.parse()) else {
-            return Reply::not_found();
-        };
-        return act(&repo, number, body);
-    }
-    let ["repo", owner, name, "unregister"] = parts[..] else {
-        return Reply::not_found();
-    };
-    let Some(repo) = RepoId::parse(owner, name) else {
-        return Reply::not_found();
-    };
-    let result = state::load().and_then(|mut state| {
-        let broken = broken_registrations(&state, &repo);
-        if !broken.is_empty() {
-            for key in broken {
-                state.repos.remove(&key);
-            }
-            state::save(&state)?;
+}
+
+/// Unregister the broken registrations of a repo, see [`broken_registrations`].
+async fn unregister(UrlPath(params): UrlPath<Params>) -> Result<Reply, Reply> {
+    let repo = params.repo()?;
+    let result = async {
+        let broken = broken_registrations(&state::load()?, &repo).await;
+        if broken.is_empty() {
+            return Ok(());
         }
-        Ok(())
-    });
-    match result {
+        blocking(move || {
+            state::update(|state| {
+                for key in &broken {
+                    state.repos.remove(key);
+                }
+            })
+        })
+        .await
+    };
+    Ok(match result.await {
         Ok(()) => Reply::see_other("/"),
-        Err(e) => {
-            let page = Page::new("rukiew failed", Some(&repo));
-            let main = format!(
-                r#"<div class="failure">rukiew failed: {}</div>"#,
-                escape(&format!("{e:#}"))
-            );
-            Reply::page(500, page.with_main(&main))
-        }
-    }
+        Err(e) => failure(Some(&repo), e).await,
+    })
 }
 
 /// Record a unit as reviewed or no longer reviewed. Answered without a page, the script moves the unit.
-fn mark(body: &str) -> Reply {
-    let result = serde_json::from_str::<Mark>(body)
-        .context("invalid request")
-        .and_then(|mark| {
-            let mut state = state::load()?;
-            let units = state.reviews.entry(mark.target.clone()).or_default();
-            if mark.reviewed {
-                units.insert(mark.key, mark.hash);
-            } else {
-                units.remove(&mark.key);
-                if units.is_empty() {
-                    state.reviews.remove(&mark.target);
-                }
-            }
-            state::save(&state)
-        });
-    match result {
-        Ok(()) => Reply::page(204, String::new()),
-        Err(e) => Reply::plain(500, format!("{e:#}")),
-    }
+async fn mark(body: String) -> Reply {
+    let result = match serde_json::from_str::<Mark>(&body).context("invalid request") {
+        Ok(mark) => {
+            blocking(move || {
+                state::update(|state| {
+                    let units = state.reviews.entry(mark.target.clone()).or_default();
+                    if mark.reviewed {
+                        units.insert(mark.key, mark.hash);
+                    } else {
+                        units.remove(&mark.key);
+                        if units.is_empty() {
+                            state.reviews.remove(&mark.target);
+                        }
+                    }
+                })
+            })
+            .await
+        }
+        Err(e) => Err(e),
+    };
+    Reply::done(result)
 }
 
 /// Act on a pull request on GitHub. Answered without a page, the script shows the outcome.
-fn act(repo: &RepoId, number: u64, body: &str) -> Reply {
-    let result = serde_json::from_str::<ActionRequest>(body)
-        .context("invalid request")
-        .and_then(|r| github::act(&repo.full(), number, r.action, &r.feedback, &r.head));
-    match result {
-        Ok(()) => Reply::page(204, String::new()),
-        Err(e) => Reply::plain(500, format!("{e:#}")),
+async fn act(UrlPath(params): UrlPath<Params>, body: String) -> Result<Reply, Reply> {
+    let (repo, number) = params.pull_request()?;
+    let request = match serde_json::from_str::<ActionRequest>(&body).context("invalid request") {
+        Ok(request) => request,
+        Err(e) => return Ok(Reply::done(Err(e))),
+    };
+    // a task of its own, so leaving the page does not stop a merge halfway, before its comment
+    let task = tokio::spawn(async move {
+        github::act(
+            &repo.full(),
+            number,
+            request.action,
+            &request.feedback,
+            &request.head,
+        )
+        .await
+    });
+    Ok(Reply::done(task.await.map_err(Into::into).and_then(|r| r)))
+}
+
+/// A page, or the page saying what failed.
+async fn respond(repo: Option<&RepoId>, page: Result<Page>) -> Reply {
+    match page {
+        Ok(page) => Reply::page(200, page.html()),
+        Err(e) => failure(repo, e).await,
     }
 }
 
-/// The response to a GET request.
-pub fn respond(url: &str) -> Reply {
-    if url.split(['?', '#']).next() == Some("/app.js") {
-        return Reply {
-            content_type: "text/javascript; charset=utf-8",
-            ..Reply::page(200, SCRIPT.to_owned())
+/// The page saying what failed, with a button to unregister a broken clone.
+async fn failure(repo: Option<&RepoId>, e: anyhow::Error) -> Reply {
+    let page = Page::new("rukiew failed", repo);
+    let mut main = format!(
+        r#"<div class="failure">rukiew failed: {}</div>"#,
+        escape(&format!("{e:#}"))
+    );
+    if let Some(broken) = e.downcast_ref::<BrokenClone>() {
+        let repos = match state::load() {
+            Ok(state) => broken_registrations(&state, &broken.repo).await,
+            Err(_) => Vec::new(),
         };
-    }
-    let path = url.split(['?', '#']).next().unwrap_or(url);
-    if let ["repo", owner, name, "pr", number, "checks"] =
-        path.trim_matches('/').split('/').collect::<Vec<_>>()[..]
-    {
-        let (Some(repo), Ok(number)) = (RepoId::parse(owner, name), number.parse()) else {
-            return Reply::not_found();
-        };
-        return checks_update(&repo, number);
-    }
-    let Some(view) = route(url) else {
-        return Reply::not_found();
-    };
-    let repo = match &view {
-        View::Home => None,
-        View::Repo(r) | View::PullRequest(r, _) | View::Branch(r, _) => Some(r.clone()),
-    };
-    match render(&view) {
-        Ok(page) => Reply::page(200, page.html()),
-        Err(e) => {
-            let page = Page::new("rukiew failed", repo.as_ref());
-            let mut main = format!(
-                r#"<div class="failure">rukiew failed: {}</div>"#,
-                escape(&format!("{e:#}"))
-            );
-            if let Some(broken) = e.downcast_ref::<BrokenClone>() {
-                let repos = state::load()
-                    .map(|state| broken_registrations(&state, &broken.repo))
-                    .unwrap_or_default();
-                if !repos.is_empty() {
-                    write!(
-                        main,
-                        r#"<form method="post" action="{}/unregister"><button class="danger">Unregister {}</button></form>"#,
-                        broken.repo.href(),
-                        escape(&repos.join(", ")),
-                    )
-                    .unwrap();
-                }
-            }
-            Reply::page(500, page.with_main(&main))
+        if !repos.is_empty() {
+            write!(
+                main,
+                r#"<form method="post" action="{}/unregister"><button class="danger">Unregister {}</button></form>"#,
+                broken.repo.href(),
+                escape(&repos.join(", ")),
+            )
+            .unwrap();
         }
     }
+    Reply::page(500, page.with_main(&main))
+}
+
+async fn home() -> Reply {
+    respond(None, home_page().await).await
+}
+
+async fn repo(UrlPath(params): UrlPath<Params>) -> Result<Reply, Reply> {
+    let repo = params.repo()?;
+    Ok(respond(Some(&repo), repo_page(&repo).await).await)
+}
+
+async fn pull_request(UrlPath(params): UrlPath<Params>) -> Result<Reply, Reply> {
+    let (repo, number) = params.pull_request()?;
+    Ok(respond(Some(&repo), pull_request_page(&repo, number).await).await)
+}
+
+async fn branch(UrlPath(params): UrlPath<Params>) -> Result<Reply, Reply> {
+    let repo = params.repo()?;
+    let name = params.branch.clone().ok_or_else(Reply::not_found)?;
+    Ok(respond(Some(&repo), branch_page(&repo, name).await).await)
 }
 
 /// The parts of a page, put together by [`Page::html`].
@@ -389,84 +442,104 @@ impl Page {
     }
 }
 
-fn render(view: &View) -> Result<Page> {
+async fn pull_request_page(repo: &RepoId, number: u64) -> Result<Page> {
     let state = state::load()?;
-    match view {
-        View::Home => Ok(home(&state)),
-        View::Repo(repo) => {
-            let Some(dir) = clone_of(&state, repo)? else {
-                return Ok(register_page(repo));
-            };
-            repo_page(repo, &dir)
-        }
-        View::PullRequest(repo, number) => {
-            let Some(dir) = clone_of(&state, repo)? else {
-                return Ok(register_page(repo));
-            };
-            let pr = github::view(&repo.full(), *number)?;
-            let revisions = github::revisions(&dir, &repo.full(), &pr)?;
-            let old = rukiew_core::git::load_revision(&dir, &revisions.base)?;
-            let new = rukiew_core::git::load_revision(&dir, &revisions.head)?;
-            let heading = format!(
-                r#"<b>#{}</b> {} <a class="gh" href="{}" target="_blank" rel="noopener">GitHub ↗</a><div class="note">{} → {} by {}</div>"#,
-                pr.number,
-                escape(&pr.title),
-                escape(&pr.url),
-                escape(&pr.base_ref_name),
-                escape(&pr.head_ref_name),
-                escape(pr.author()),
-            );
-            let title = format!("#{} {}", pr.number, pr.title);
-            let target = state::review_target(&repo.full(), "pr", &number.to_string());
-            let mut page = review_page(&state, repo, &dir, target, title, heading, &old, &new);
-            page.checks = checks_box(repo, &pr);
-            page.main = format!("{}{}", pr_top(repo, &pr), page.main);
-            Ok(page)
-        }
-        View::Branch(repo, name) => {
-            let Some(dir) = clone_of(&state, repo)? else {
-                return Ok(register_page(repo));
-            };
-            // only existing branches are passed to git
-            let branches = rukiew_core::git::branches(&dir)?;
-            let Some(branch) = branches.iter().find(|b| &b.name == name) else {
-                bail!("there is no local branch named {name} in {}", dir.display());
-            };
-            let refname = format!("refs/heads/{}", branch.name);
-            let base = rukiew_core::git::default_base_of(&dir, &refname)?;
-            let old = rukiew_core::git::load_revision(&dir, &base)?;
-            // the checked out branch includes uncommitted changes
-            let (new, against) = if branch.checked_out {
-                (
-                    rukiew_core::git::load_working_tree(&dir)?,
-                    " (working tree)",
-                )
-            } else {
-                (rukiew_core::git::load_revision(&dir, &refname)?, "")
-            };
-            let heading = format!(
-                r#"<b>{}</b><div class="note">merge base {} → {}{against}</div>"#,
-                escape(&branch.name),
-                escape(base.get(..10).unwrap_or(&base)),
-                escape(&branch.name),
-            );
-            Ok(review_page(
-                &state,
-                repo,
-                &dir,
-                state::review_target(&repo.full(), "branch", &branch.name),
-                branch.name.clone(),
-                heading,
-                &old,
-                &new,
-            ))
-        }
-    }
+    // the clone is checked while waiting on GitHub
+    let full = repo.full();
+    let (dir, pr) = tokio::join!(clone_of(&state, repo), github::view(&full, number));
+    let Some(dir) = dir? else {
+        return Ok(register_page(repo));
+    };
+    let pr = pr?;
+    let revisions = github::revisions(&dir, &repo.full(), &pr).await?;
+    let (old, new) = tokio::try_join!(
+        load_revision(&dir, revisions.base),
+        load_revision(&dir, revisions.head),
+    )?;
+    let heading = format!(
+        r#"<b>#{}</b> {} <a class="gh" href="{}" target="_blank" rel="noopener">GitHub ↗</a><div class="note">{} → {} by {}</div>"#,
+        pr.number,
+        escape(&pr.title),
+        escape(&pr.url),
+        escape(&pr.base_ref_name),
+        escape(&pr.head_ref_name),
+        escape(pr.author()),
+    );
+    let title = format!("#{} {}", pr.number, pr.title);
+    let target = state::review_target(&repo.full(), "pr", &number.to_string());
+    let review_repo = repo.clone();
+    let mut page = blocking(move || {
+        Ok(review_page(
+            &state,
+            &review_repo,
+            &dir,
+            target,
+            title,
+            heading,
+            &old,
+            &new,
+        ))
+    })
+    .await?;
+    page.checks = checks_box(repo, &pr);
+    page.main = format!("{}{}", pr_top(repo, &pr), page.main);
+    Ok(page)
+}
+
+/// Load every file tracked at a revision of the clone at `dir`, see [`rukiew_core::git::load_revision`].
+async fn load_revision(dir: &Path, rev: String) -> Result<rukiew_core::Revision> {
+    let dir = dir.to_owned();
+    blocking(move || Ok(rukiew_core::git::load_revision(&dir, &rev)?)).await
+}
+
+async fn branch_page(repo: &RepoId, name: String) -> Result<Page> {
+    let state = state::load()?;
+    let Some(dir) = clone_of(&state, repo).await? else {
+        return Ok(register_page(repo));
+    };
+    let repo = repo.clone();
+    // only git run on the local clone and diffing, there is nothing to wait on side by side
+    blocking(move || {
+        // only existing branches are passed to git
+        let branches = rukiew_core::git::branches(&dir)?;
+        let Some(branch) = branches.iter().find(|b| b.name == name) else {
+            bail!("there is no local branch named {name} in {}", dir.display());
+        };
+        let refname = format!("refs/heads/{}", branch.name);
+        let base = rukiew_core::git::default_base_of(&dir, &refname)?;
+        let old = rukiew_core::git::load_revision(&dir, &base)?;
+        // the checked out branch includes uncommitted changes
+        let (new, against) = if branch.checked_out {
+            (
+                rukiew_core::git::load_working_tree(&dir)?,
+                " (working tree)",
+            )
+        } else {
+            (rukiew_core::git::load_revision(&dir, &refname)?, "")
+        };
+        let heading = format!(
+            r#"<b>{}</b><div class="note">merge base {} → {}{against}</div>"#,
+            escape(&branch.name),
+            escape(base.get(..10).unwrap_or(&base)),
+            escape(&branch.name),
+        );
+        Ok(review_page(
+            &state,
+            &repo,
+            &dir,
+            state::review_target(&repo.full(), "branch", &branch.name),
+            branch.name.clone(),
+            heading,
+            &old,
+            &new,
+        ))
+    })
+    .await
 }
 
 /// The local clone of a registered repo, `None` if the repo is not registered.
 /// Fails if the registered clone no longer has a remote pointing at the repo.
-fn clone_of(state: &state::State, repo: &RepoId) -> Result<Option<PathBuf>> {
+async fn clone_of(state: &state::State, repo: &RepoId) -> Result<Option<PathBuf>> {
     let Some((_, registered)) = state.repo(&repo.full()) else {
         return Ok(None);
     };
@@ -482,7 +555,7 @@ fn clone_of(state: &state::State, repo: &RepoId) -> Result<Option<PathBuf>> {
         ))
         .into());
     }
-    if let Err(e) = github::remote_for(&registered.path, &repo.full()) {
+    if let Err(e) = github::remote_for(&registered.path, &repo.full()).await {
         return Err(broken(format!(
             "{e:#}, run `rukiew --register` in the clone of {} to register it again",
             repo.full()
@@ -495,19 +568,18 @@ fn clone_of(state: &state::State, repo: &RepoId) -> Result<Option<PathBuf>> {
 /// The registrations to remove when unregistering `repo`: those of its clone that are broken.
 /// A clone often has a repo and the user's fork of it registered, and when the clone is deleted
 /// both are broken, while a removed remote only breaks its own repo.
-fn broken_registrations(state: &state::State, repo: &RepoId) -> Vec<String> {
+async fn broken_registrations(state: &state::State, repo: &RepoId) -> Vec<String> {
     let Some((_, registered)) = state.repo(&repo.full()) else {
         return Vec::new();
     };
     let path = &registered.path;
-    state
-        .repos
-        .iter()
-        .filter(|(key, r)| {
-            &r.path == path && (!path.is_dir() || github::remote_for(path, key).is_err())
-        })
-        .map(|(key, _)| key.clone())
-        .collect()
+    let mut broken = Vec::new();
+    for (key, r) in &state.repos {
+        if &r.path == path && (!path.is_dir() || github::remote_for(path, key).await.is_err()) {
+            broken.push(key.clone());
+        }
+    }
+    broken
 }
 
 fn register_page(repo: &RepoId) -> Page {
@@ -522,11 +594,13 @@ Run this in the clone, then refresh this page:</p><pre class="command">rukiew --
     page
 }
 
-fn home(state: &state::State) -> Page {
+async fn home_page() -> Result<Page> {
+    let state = state::load()?;
+    let state = &state;
     let mut page = Page::new("Home", None);
     let mut main = String::new();
     // the registered repos are still useful when GitHub can not be reached
-    match github::mine() {
+    match github::mine().await {
         Ok(mine) => {
             pr_section(&mut main, "Created by you", &mine.authored, state);
             pr_section(&mut main, "Review requested", &mine.review_requested, state);
@@ -564,7 +638,7 @@ fn home(state: &state::State) -> Page {
     list(&mut main, &items, Some(HOME_LIMIT));
     main.push_str("</section>");
     page.main = main;
-    page
+    Ok(page)
 }
 
 /// How many entries of each list on the home page are shown before the user asks for more.
@@ -664,8 +738,9 @@ fn any_pending(checks: &[github::Check]) -> bool {
 }
 
 /// The answer to the page's script polling for a pull request's latest commit and its CI checks.
-fn checks_update(repo: &RepoId, number: u64) -> Reply {
-    match github::checks(&repo.full(), number) {
+async fn checks_update(UrlPath(params): UrlPath<Params>) -> Result<Reply, Reply> {
+    let (repo, number) = params.pull_request()?;
+    Ok(match github::checks(&repo.full(), number).await {
         Ok(head) => {
             let json = serde_json::json!({
                 "head": head.head_ref_oid,
@@ -679,7 +754,7 @@ fn checks_update(repo: &RepoId, number: u64) -> Reply {
             }
         }
         Err(e) => Reply::plain(500, format!("{e:#}")),
-    }
+    })
 }
 
 /// The CI checks of a pull request, each linking to its details.
@@ -745,7 +820,17 @@ fn updated(pr: &github::PullRequest) -> String {
     )
 }
 
-fn repo_page(repo: &RepoId, dir: &Path) -> Result<Page> {
+async fn repo_page(repo: &RepoId) -> Result<Page> {
+    let state = state::load()?;
+    let Some(dir) = clone_of(&state, repo).await? else {
+        return Ok(register_page(repo));
+    };
+    let branch_dir = dir.clone();
+    let full = repo.full();
+    let (prs, branches) = tokio::join!(
+        github::list(&full),
+        blocking(move || Ok(rukiew_core::git::branches(&branch_dir)?)),
+    );
     let mut page = Page::new(&repo.full(), Some(repo));
     page.repo_active = true;
     page.heading = format!(
@@ -756,7 +841,7 @@ fn repo_page(repo: &RepoId, dir: &Path) -> Result<Page> {
     let mut main = String::new();
 
     main.push_str(r#"<section class="prs"><h2>Pull requests</h2>"#);
-    match github::list(&repo.full()) {
+    match prs {
         Ok(prs) if prs.is_empty() => main.push_str(r#"<p class="empty">None.</p>"#),
         Ok(prs) => {
             let items: Vec<String> = prs
@@ -785,7 +870,7 @@ fn repo_page(repo: &RepoId, dir: &Path) -> Result<Page> {
     main.push_str("</section>");
 
     main.push_str(r#"<section class="prs"><h2>Branches</h2>"#);
-    let branches = rukiew_core::git::branches(dir)?;
+    let branches = branches?;
     if branches.is_empty() {
         main.push_str(r#"<p class="empty">No local branches.</p>"#);
     }
@@ -856,47 +941,22 @@ fn percent_encode(text: &str) -> String {
     out
 }
 
-fn percent_decode(text: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn routes() {
-        assert!(matches!(route("/"), Some(View::Home)));
-        assert!(matches!(route("/repo/a/b"), Some(View::Repo(r)) if r.full() == "a/b"));
-        assert!(matches!(
-            route("/repo/a/b/pr/12"),
-            Some(View::PullRequest(_, 12))
-        ));
-        assert!(
-            matches!(route("/repo/a/b/branch/feature/x%20y"), Some(View::Branch(_, b)) if b == "feature/x y")
-        );
-        assert!(route("/repo/a/b/pr/x").is_none());
-        assert!(route("/repo/a/..").is_none());
-        assert!(route("/other").is_none());
+    fn repo_names() {
+        assert_eq!(RepoId::parse("a", "b.rs").unwrap().full(), "a/b.rs");
+        assert!(RepoId::parse("a", "..").is_none());
+        assert!(RepoId::parse("a", "").is_none());
+        assert!(RepoId::parse("a", "b c").is_none());
     }
 
     #[test]
-    fn branch_names_round_trip() {
-        for name in ["main", "feature/foo", "a b#c%d", "ü"] {
-            assert_eq!(percent_decode(&percent_encode(name)).as_deref(), Some(name));
-        }
+    fn branch_names_are_encoded() {
+        assert_eq!(percent_encode("feature/foo"), "feature/foo");
+        assert_eq!(percent_encode("a b#c%d"), "a%20b%23c%25d");
+        assert_eq!(percent_encode("ü"), "%C3%BC");
     }
 }
