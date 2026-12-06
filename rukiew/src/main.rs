@@ -2,13 +2,14 @@
 //!
 //! `rukiew` starts a web server on localhost and opens the browser to it, see [`pages`] for what it serves.
 //! `rukiew --register` records the local clone of a GitHub repo, so its pull requests and branches can be reviewed.
-//! `rukiew --trace FILE` records where the time of every request goes, see [`Args::trace`].
+//! `rukiew --trace FILE` records where the time of every request goes, see [`trace`].
 
 mod github;
 mod highlight;
 mod html;
 mod pages;
 mod state;
+mod trace;
 
 use std::path::{Path, PathBuf};
 
@@ -37,9 +38,9 @@ struct Args {
     #[arg(long)]
     no_open: bool,
 
-    /// Record a timeline of every request, with the `gh` and `git` commands it ran and each step of
-    /// diffing and rendering, to FILE as a Chrome trace. Open FILE in https://ui.perfetto.dev.
-    /// The trace is complete once rukiew is stopped, such as with Ctrl+C.
+    /// Record how long each step of every request took: each GitHub query, each `gh` and `git`
+    /// command, and each step of diffing and rendering. Each step is logged to stderr as it
+    /// finishes, and written to FILE as a timeline to open in https://ui.perfetto.dev.
     #[arg(long, value_name = "FILE")]
     trace: Option<PathBuf>,
 }
@@ -47,8 +48,9 @@ struct Args {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
-    // kept until rukiew stops, when it finishes writing the trace
-    let _trace = args.trace.as_deref().map(start_trace);
+    if let Some(path) = &args.trace {
+        trace::start(path)?;
+    }
     if let Some(path) = &args.register {
         return register(path).await;
     }
@@ -85,28 +87,8 @@ async fn main() -> Result<()> {
     .layer(DefaultBodyLimit::max(1 << 20))
     .layer(middleware::from_fn(trace_request));
     axum::serve(listener, app)
-        .with_graceful_shutdown(stopped())
         .await
         .context("the web server failed")
-}
-
-/// Record spans to a Chrome trace at `path` until the returned guard is dropped.
-fn start_trace(path: &Path) -> tracing_chrome::FlushGuard {
-    use tracing_subscriber::layer::SubscriberExt;
-
-    let (layer, guard) = tracing_chrome::ChromeLayerBuilder::new()
-        .file(path)
-        .include_args(true)
-        // a request's spans hop between threads as it waits, so each request gets its own track
-        .trace_style(tracing_chrome::TraceStyle::Async)
-        // Perfetto puts a request's spans on one track only if they share a category, which
-        // otherwise is the module each span is in
-        .category_fn(Box::new(|_| "rukiew".to_owned()))
-        .build();
-    tracing::subscriber::set_global_default(tracing_subscriber::registry().with(layer))
-        .expect("no other subscriber is set");
-    eprintln!("recording a trace to {}", path.display());
-    guard
 }
 
 /// The span that every step of handling a request is recorded under.
@@ -124,26 +106,6 @@ async fn trace_request(request: Request, next: Next) -> Response {
     }
     .instrument(span)
     .await
-}
-
-/// Resolves when rukiew is asked to stop, by Ctrl+C or by systemd, so the server shuts down
-/// cleanly and the trace is finished.
-async fn stopped() {
-    let interrupt = tokio::signal::ctrl_c();
-    let terminate = async {
-        #[cfg(unix)]
-        if let Ok(mut signal) =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        {
-            signal.recv().await;
-            return;
-        }
-        std::future::pending::<()>().await
-    };
-    tokio::select! {
-        _ = interrupt => {}
-        _ = terminate => {}
-    }
 }
 
 /// Refuse POSTs from other websites, and restrict what pages can load, see [`CONTENT_SECURITY_POLICY`].
