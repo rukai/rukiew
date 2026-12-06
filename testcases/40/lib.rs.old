@@ -1,0 +1,9 @@
+>>> A comment block on its own, such as a module doc comment, that gains lines at the end.
+>>> Only the added lines should be marked, the unchanged lines are matched first.
+//! Does a thing.
+//!
+//! Some more details.
+
+use std::fmt;
+
+fn foo() {}

@@ -1,0 +1,12 @@
+>>> the unchanged lines are matched, only the added lines are marked
+===lib.rs
+ mod example {
+     //! Does a thing.
+     //!
+     //! Some more details.
++    //! * an extra detail
++    //!
++    //! Another paragraph.
+
+     …
+ }

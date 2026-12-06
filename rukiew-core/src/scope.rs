@@ -214,31 +214,32 @@ pub fn match_items<'a>(old: Vec<Item<'a>>, new: Vec<Item<'a>>, module_level: boo
                 .push_back(i);
         }
     }
-    let mut used_old = HashSet::new();
+    let mut pairs: Vec<(Option<usize>, usize)> = Vec::new();
     for (j, it) in new.iter().enumerate() {
-        if it.class != Class::Unordered {
-            continue;
+        if it.class == Class::Unordered {
+            let i = by_key
+                .get_mut(it.match_key.as_str())
+                .and_then(|q| q.pop_front());
+            pairs.push((i, j));
         }
-        match by_key
-            .get_mut(it.match_key.as_str())
-            .and_then(|q| q.pop_front())
-        {
-            Some(i) => {
-                used_old.insert(i);
-                entries.push(Entry {
-                    old: Some(i),
-                    new: Some(j),
-                    status: pair_status(&old[i], it),
-                    group: None,
-                });
-            }
-            None => entries.push(Entry {
+    }
+    pair_comment_blocks(&old, &new, &entries, &inner, &mut pairs);
+    let used_old: HashSet<usize> = pairs.iter().filter_map(|(i, _)| *i).collect();
+    for (i, j) in pairs {
+        entries.push(match i {
+            Some(i) => Entry {
+                old: Some(i),
+                new: Some(j),
+                status: pair_status(&old[i], &new[j]),
+                group: None,
+            },
+            None => Entry {
                 old: None,
                 new: Some(j),
                 status: Status::Added,
                 group: None,
-            }),
-        }
+            },
+        });
     }
     for (i, it) in old.iter().enumerate() {
         if it.class == Class::Unordered && !used_old.contains(&i) {
@@ -256,6 +257,48 @@ pub fn match_items<'a>(old: Vec<Item<'a>>, new: Vec<Item<'a>>, module_level: boo
         entries,
         inner,
         groups,
+    }
+}
+
+/// A comment block on its own has no name to match it by, so editing it changes its key.
+/// Pair up the comment blocks left unmatched in `pairs` that are in the same position:
+/// directly after the same matched item, or both at the start of the scope.
+/// Paired blocks are diffed line by line like any other comment, instead of being shown as removed and added.
+fn pair_comment_blocks(
+    old: &[Item],
+    new: &[Item],
+    entries: &[Entry],
+    inner: &[Entry],
+    pairs: &mut [(Option<usize>, usize)],
+) {
+    let mut old_of_new: HashMap<usize, usize> = HashMap::new();
+    for e in entries.iter().chain(inner) {
+        if let (Some(o), Some(n)) = (e.old, e.new) {
+            old_of_new.insert(n, o);
+        }
+    }
+    for (i, j) in pairs.iter() {
+        if let Some(i) = *i {
+            old_of_new.insert(*j, i);
+        }
+    }
+    let matched_old: HashSet<usize> = old_of_new.values().copied().collect();
+
+    // the old index of the nearest matched item before a comment block
+    let old_anchor = |i: usize| (0..i).rev().find(|k| matched_old.contains(k));
+    let new_anchor = |j: usize| (0..j).rev().find_map(|k| old_of_new.get(&k).copied());
+
+    let mut unmatched_old: Vec<usize> = (0..old.len())
+        .filter(|i| old[*i].comment_block && !matched_old.contains(i))
+        .collect();
+    for (i, j) in pairs.iter_mut() {
+        if i.is_some() || !new[*j].comment_block {
+            continue;
+        }
+        let anchor = new_anchor(*j);
+        if let Some(pos) = unmatched_old.iter().position(|o| old_anchor(*o) == anchor) {
+            *i = Some(unmatched_old.remove(pos));
+        }
     }
 }
 

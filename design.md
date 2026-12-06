@@ -63,6 +63,8 @@ Cargo.lock
 
 * A comment block is a run of consecutive comment lines, regardless of whether they are `//`, `///` or `//!` comments.
   A comment block directly above an item, with no blank line between them, is part of that item.
+* A comment block on its own, such as a module's `//!` doc comment, is not part of any item and has no name to match it by.
+  An old and a new comment block that are not identical are matched when they are in the same position: directly after the same matched item, or both at the start of the scope.
 * Comment blocks are diffed line by line.
   Unchanged lines are matched first, then the removed and added lines in each gap between them are paired up in order.
 * A pair is shown as a single `~` line when:
