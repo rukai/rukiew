@@ -1,0 +1,8 @@
+pub struct Foo {
+    pub head_ref_name: String,
+    pub head_ref_oid: String,
+    pub url: String,
+    /// The description.
+    #[serde(rename = "bodyHTML", default)]
+    pub body_html: String,
+}

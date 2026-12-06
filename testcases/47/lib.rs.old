@@ -1,0 +1,20 @@
+impl Page {
+    fn html(&self) -> String {
+        format!(
+            r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+<title>{title} - rukiew</title>
+</head>
+<body>
+<main id="review">{main}</main>
+<script>
+{SCRIPT}</script>
+</body>
+</html>
+"#,
+            title = escape(&self.title),
+            main = self.main,
+        )
+    }
+}

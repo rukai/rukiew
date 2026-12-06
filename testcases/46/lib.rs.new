@@ -1,0 +1,6 @@
+fn foo() {
+    for pr in prs {
+        let full = &pr.repository.name_with_owner;
+        bar(full);
+    }
+}

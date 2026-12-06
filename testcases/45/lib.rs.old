@@ -1,0 +1,6 @@
+fn main() {
+    let mut response = Response::from_string(reply.html)
+        .with_status_code(reply.status)
+        .with_header(header("Content-Type", "text/html; charset=utf-8"));
+    respond(response);
+}

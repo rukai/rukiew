@@ -1,0 +1,11 @@
+>>> BAD: a heavily changed let-else is word diffed, leaving the else block's contents on their own row
+===lib.rs
+ mod example {
+     fn foo() {
+         for pr in prs {
+~            let [-Some(-]full[-)-] = {+&+}pr.repository.[-as_ref().map(|r| &r.-]name_with_owner[-) else { }-];
+-                continue;
+             bar(full);
+         }
+     }
+ }

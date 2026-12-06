@@ -1,0 +1,13 @@
+>>> BAD: a field moved up is not matched by name, so its doc comment and attribute pair with a different field
+===lib.rs
+ mod example {
+     pub struct Foo {
+         pub head_ref_name: String,
++        pub head_ref_oid: String,
+         pub url: String,
+-        /// Only provided by [`view`].,
++        /// The description.
+~        #[serde({+rename = "bodyHTML", +}default)]
+~        pub [-head_ref_oid-]{+body_html+}: String,
+     }
+ }

@@ -1,0 +1,11 @@
+>>> BAD: a struct literal replaced by a call is word diffed and its last field is placed on its own row above
+===lib.rs
+ mod example {
+     fn main() {
+         let reply = match method {
+             Method::Get => pages::respond(url),
+-                location: None,
+~            Method::Post => pages::Reply[-{ status:-]{+::plain(+}403, [-html: -]"requests from other websites are refused".to_owned()[-}-]{+)+},
+         };
+     }
+ }
