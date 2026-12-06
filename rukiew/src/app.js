@@ -133,27 +133,36 @@ document.addEventListener("click", (event) => {
   }
 });
 
-// Submits a review of a pull request on GitHub, from the feedback box made by `pr_top` in pages.rs.
-const reviewDone = {
-  approve: "Approved ✓",
+// Reviews, closes or merges a pull request on GitHub, from the feedback box made by `pr_top` in pages.rs.
+const actionDone = {
+  close: "Closed",
   "request-changes": "Changes requested",
   comment: "Feedback sent",
+  approve: "Approved ✓",
+  merge: "Merged ✓",
+};
+const actionConfirm = {
+  close: "Close this pull request without merging?",
+  merge: "Merge this pull request?",
 };
 
 document.addEventListener("click", async (event) => {
-  const button = event.target.closest("form.feedback button[data-event]");
+  const button = event.target.closest("form.feedback button[data-action]");
   if (!button) {
     return;
   }
   const form = button.closest("form.feedback");
   const textarea = form.querySelector("textarea");
   const outcome = form.querySelector(".outcome");
-  const reviewEvent = button.dataset.event;
+  const action = button.dataset.action;
   outcome.className = "outcome";
-  if (reviewEvent !== "approve" && !textarea.value.trim()) {
+  if ((action === "request-changes" || action === "comment") && !textarea.value.trim()) {
     outcome.textContent = "Write some feedback first";
     outcome.classList.add("failed");
     textarea.focus();
+    return;
+  }
+  if (actionConfirm[action] && !confirm(actionConfirm[action])) {
     return;
   }
   const buttons = form.querySelectorAll("button");
@@ -162,17 +171,21 @@ document.addEventListener("click", async (event) => {
   }
   outcome.textContent = "Submitting…";
   try {
-    const response = await fetch(form.dataset.action, {
+    const response = await fetch(form.dataset.url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ event: reviewEvent, body: textarea.value }),
+      body: JSON.stringify({ action, feedback: textarea.value, head: form.dataset.head }),
     });
     if (!response.ok) {
       throw new Error(await response.text());
     }
     textarea.value = "";
-    outcome.textContent = reviewDone[reviewEvent];
+    outcome.textContent = actionDone[action];
     outcome.classList.add("done");
+    if (action === "merge") {
+      // nothing more can be done to a merged pull request
+      form.replaceChildren(outcome);
+    }
   } catch (error) {
     outcome.textContent = `Failed: ${error.message}`;
     outcome.classList.add("failed");

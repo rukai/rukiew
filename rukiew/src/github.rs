@@ -103,6 +103,10 @@ impl PullRequest {
         self.state == PrState::Open
     }
 
+    pub fn is_merged(&self) -> bool {
+        self.state == PrState::Merged
+    }
+
     pub fn author(&self) -> &str {
         self.author.as_ref().map_or("ghost", |a| &a.login)
     }
@@ -268,13 +272,20 @@ fn head_checks<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Check>, D::
     Ok(rollup.map(|r| r.contexts.nodes).unwrap_or_default())
 }
 
-/// The kinds of review that can be submitted on a pull request.
+/// What the user can do to a pull request from its review page, see [`act`].
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum ReviewEvent {
-    Approve,
+pub enum Action {
+    /// Close without merging, leaving the feedback as a comment.
+    Close,
+    /// Submit a review requesting changes.
     RequestChanges,
+    /// Submit a review that only comments.
     Comment,
+    /// Submit a review approving it.
+    Approve,
+    /// Merge, leaving the feedback as a comment.
+    Merge,
 }
 
 /// The open pull requests on all of GitHub that concern the user.
@@ -520,26 +531,78 @@ query($owner: String!, $name: String!) {{
     Ok(data.repository.pull_request)
 }
 
-/// Submit a review of a pull request. Every kind but an approval needs a body.
-pub fn review(name_with_owner: &str, number: u64, event: ReviewEvent, body: &str) -> Result<()> {
-    let flag = match event {
-        ReviewEvent::Approve => "--approve",
-        ReviewEvent::RequestChanges => "--request-changes",
-        ReviewEvent::Comment => "--comment",
-    };
-    let body = body.trim();
-    if body.is_empty() && !matches!(event, ReviewEvent::Approve) {
+/// Act on a pull request, leaving `feedback` as the review's body or as a comment.
+/// Requesting changes and commenting need feedback, the rest do not.
+/// `head` is the commit the user reviewed: merging is refused when newer commits were pushed since.
+pub fn act(
+    name_with_owner: &str,
+    number: u64,
+    action: Action,
+    feedback: &str,
+    head: &str,
+) -> Result<()> {
+    let feedback = feedback.trim();
+    if feedback.is_empty() && matches!(action, Action::RequestChanges | Action::Comment) {
         bail!("write some feedback first");
     }
     let number = number.to_string();
-    // `--body=` so a body starting with `-` is not taken for a flag
-    let body_arg = format!("--body={body}");
-    let mut args = vec!["pr", "review", &number, "--repo", name_with_owner, flag];
-    if !body.is_empty() {
-        args.push(&body_arg);
+    let gh = |command: &str, extra: &[&str]| -> Result<()> {
+        let mut args = vec!["pr", command, &number, "--repo", name_with_owner];
+        args.extend(extra);
+        run("gh", None, &args).map(drop)
+    };
+    // `--flag=` so feedback starting with `-` is not taken for a flag
+    let body = format!("--body={feedback}");
+    let body: &[&str] = if feedback.is_empty() { &[] } else { &[&body] };
+    match action {
+        Action::Close => {
+            let comment = format!("--comment={feedback}");
+            let comment: &[&str] = if feedback.is_empty() {
+                &[]
+            } else {
+                &[&comment]
+            };
+            gh("close", comment)
+        }
+        Action::RequestChanges => gh("review", &[&["--request-changes"], body].concat()),
+        Action::Comment => gh("review", &[&["--comment"], body].concat()),
+        Action::Approve => gh("review", &[&["--approve"], body].concat()),
+        Action::Merge => {
+            let method = merge_method(name_with_owner)?;
+            gh("merge", &[method, "--match-head-commit", head])?;
+            // after merging, so a failed merge leaves no comment behind
+            if !feedback.is_empty() {
+                gh("comment", body).context("merged, but failed to leave the feedback")?;
+            }
+            Ok(())
+        }
     }
-    run("gh", None, &args)?;
-    Ok(())
+}
+
+/// The `gh pr merge` flag for the merge method GitHub offers the user first on the repo.
+fn merge_method(name_with_owner: &str) -> Result<&'static str> {
+    #[derive(Deserialize)]
+    struct Data {
+        repository: Repo,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Repo {
+        viewer_default_merge_method: String,
+    }
+    let (owner, name) = split_repo(name_with_owner)?;
+    let data: Data = graphql(
+        r#"
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { viewerDefaultMergeMethod }
+}"#,
+        &[("owner", owner), ("name", name)],
+    )?;
+    Ok(match data.repository.viewer_default_merge_method.as_str() {
+        "SQUASH" => "--squash",
+        "REBASE" => "--rebase",
+        _ => "--merge",
+    })
 }
 
 /// Whether a repo is a fork of another repo on GitHub.
