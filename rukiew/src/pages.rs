@@ -1,7 +1,7 @@
 //! The pages served by rukiew:
 //!
 //! * `/`: the user's open pull requests on all of GitHub, and the registered repos.
-//! * `/repo/<owner>/<name>`: a registered repo's open and recently merged pull requests, and its local branches.
+//! * `/repo/<owner>/<name>`: a registered repo's most recently updated open and merged pull requests, and its local branches.
 //! * `/repo/<owner>/<name>/pr/<number>`: the review of a pull request.
 //! * `/repo/<owner>/<name>/branch/<branch>`: the review of a local branch against main/master.
 //!
@@ -12,6 +12,9 @@
 //! see [`Mark`].
 //! A pull request's review page reviews, closes or merges it on GitHub by a POST to
 //! `/repo/<owner>/<name>/pr/<number>/action`, see [`ActionRequest`].
+//! A list of pull requests shows a page of them, and fetches the next page when the user asks for
+//! more, from `/mine/<authored|review-requested>?after=<cursor>` on the home page and from
+//! `/repo/<owner>/<name>/prs?after=<cursor>` on a repo's page, see [`more_button`].
 //! A pull request's review page keeps its CI checks up to date, and finds out about new commits,
 //! by polling `/repo/<owner>/<name>/pr/<number>/checks`, see [`checks_update`].
 //! The pages' script is served from `/app.js`, as the pages only run scripts served by rukiew, see `main.rs`.
@@ -26,7 +29,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use axum::Router;
-use axum::extract::{Path as UrlPath, State};
+use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -49,7 +52,9 @@ pub fn router(app: App) -> Router {
         .route("/", get(home))
         .route("/app.js", get(script))
         .route("/reviewed", post(mark))
+        .route("/mine/{which}", get(more_mine))
         .route("/repo/{owner}/{name}", get(repo))
+        .route("/repo/{owner}/{name}/prs", get(more_repo))
         .route("/repo/{owner}/{name}/unregister", post(unregister))
         .route("/repo/{owner}/{name}/pr/{number}", get(pull_request))
         .route(
@@ -235,6 +240,13 @@ struct ActionRequest {
     head: String,
 }
 
+/// The query of a request for the next page of a list of pull requests, see [`more_button`].
+#[derive(Deserialize)]
+struct More {
+    /// The cursor the page starts after.
+    after: String,
+}
+
 async fn script() -> Reply {
     Reply {
         content_type: "text/javascript; charset=utf-8",
@@ -352,6 +364,57 @@ async fn failure(repo: Option<&RepoId>, e: anyhow::Error) -> Reply {
 
 async fn home(State(app): State<Arc<App>>) -> Reply {
     respond(None, home_page(&app.github).await).await
+}
+
+/// The next page of a list of the user's pull requests on the home page.
+async fn more_mine(
+    State(app): State<Arc<App>>,
+    UrlPath(which): UrlPath<String>,
+    Query(more): Query<More>,
+) -> Reply {
+    let which = match which.as_str() {
+        "authored" => github::Mine::Authored,
+        "review-requested" => github::Mine::ReviewRequested,
+        _ => return Reply::not_found(),
+    };
+    let result = async {
+        let state = state::load()?;
+        let page = app.github.mine(which, Some(&more.after)).await?;
+        Ok((mine_items(&page.prs, &state), page.next))
+    };
+    more_reply(&format!("/mine/{}", which.name()), result.await)
+}
+
+/// The next page of a repo's pull requests on its page.
+async fn more_repo(
+    State(app): State<Arc<App>>,
+    UrlPath(params): UrlPath<Params>,
+    Query(more): Query<More>,
+) -> Result<Reply, Reply> {
+    let repo = params.repo()?;
+    let result = async {
+        let page = app.github.list(&repo.full(), Some(&more.after)).await?;
+        Ok((repo_items(&repo, &page.prs), page.next))
+    };
+    Ok(more_reply(&format!("{}/prs", repo.href()), result.await))
+}
+
+/// The answer to a request for the next page of a list: the page's items, and the URL of the
+/// page after it, if any. `base` is the URL of the list's pages, see [`more_url`].
+fn more_reply(base: &str, result: Result<(Vec<String>, Option<String>)>) -> Reply {
+    match result {
+        Ok((items, next)) => {
+            let json = serde_json::json!({
+                "html": items.concat(),
+                "next": next.map(|next| more_url(base, &next)),
+            });
+            Reply {
+                content_type: "application/json",
+                ..Reply::page(200, json.to_string())
+            }
+        }
+        Err(e) => Reply::plain(500, format!("{e:#}")),
+    }
 }
 
 async fn repo(
@@ -634,18 +697,24 @@ async fn home_page(github: &github::Github) -> Result<Page> {
     let mut page = Page::new("Home", None);
     let mut main = String::new();
     // the registered repos are still useful when GitHub can not be reached
-    match github.mine().await {
-        Ok(mine) => {
-            pr_section(&mut main, "Created by you", &mine.authored, state);
-            pr_section(&mut main, "Review requested", &mine.review_requested, state);
-        }
-        Err(e) => write!(
-            main,
-            r#"<section class="prs"><h2>Pull requests</h2><div class="failure">{}</div></section>"#,
-            escape(&format!("{e:#}"))
-        )
-        .unwrap(),
-    }
+    let (authored, requested) = tokio::join!(
+        github.mine(github::Mine::Authored, None),
+        github.mine(github::Mine::ReviewRequested, None),
+    );
+    pr_section(
+        &mut main,
+        "Created by you",
+        github::Mine::Authored,
+        authored,
+        state,
+    );
+    pr_section(
+        &mut main,
+        "Review requested",
+        github::Mine::ReviewRequested,
+        requested,
+        state,
+    );
 
     main.push_str(r#"<section class="prs"><h2>Repos</h2>"#);
     if state.repos.is_empty() {
@@ -675,16 +744,37 @@ async fn home_page(github: &github::Github) -> Result<Page> {
     Ok(page)
 }
 
-/// How many entries of each list on the home page are shown before the user asks for more.
-/// There can be many PRs, most of them old, and many registered repos.
+/// How many registered repos are shown on the home page before the user asks for more.
 const HOME_LIMIT: usize = 10;
 
-/// A list of pull requests found by searching all of GitHub, most recently updated first.
-fn pr_section(out: &mut String, title: &str, prs: &[github::PullRequest], state: &state::State) {
+/// A page of pull requests found by searching all of GitHub, most recently updated first,
+/// with a button to fetch more.
+fn pr_section(
+    out: &mut String,
+    title: &str,
+    which: github::Mine,
+    page: Result<github::PrPage>,
+    state: &state::State,
+) {
     write!(out, r#"<section class="prs"><h2>{title}</h2>"#).unwrap();
-    if prs.is_empty() {
-        out.push_str(r#"<p class="empty">None.</p>"#);
+    match page {
+        Ok(page) if page.prs.is_empty() => out.push_str(r#"<p class="empty">None.</p>"#),
+        Ok(page) => {
+            list(out, &mine_items(&page.prs, state), None);
+            more_button(out, &format!("/mine/{}", which.name()), page.next);
+        }
+        Err(e) => write!(
+            out,
+            r#"<div class="failure">{}</div>"#,
+            escape(&format!("{e:#}"))
+        )
+        .unwrap(),
     }
+    out.push_str("</section>");
+}
+
+/// The entries of a list of pull requests found by searching all of GitHub.
+fn mine_items(prs: &[github::PullRequest], state: &state::State) -> Vec<String> {
     let mut items = Vec::new();
     for pr in prs {
         let full = &pr.repository.name_with_owner;
@@ -699,8 +789,42 @@ fn pr_section(out: &mut String, title: &str, prs: &[github::PullRequest], state:
         let details = format!("{} · {}{registered}", escape(pr.author()), updated(pr));
         items.push(pr_link(&repo, pr, &escape(full), &details));
     }
-    list(out, &items, Some(HOME_LIMIT));
-    out.push_str("</section>");
+    items
+}
+
+/// The entries of a list of a repo's pull requests.
+fn repo_items(repo: &RepoId, prs: &[github::PullRequest]) -> Vec<String> {
+    prs.iter()
+        .map(|pr| {
+            let details = format!(
+                "{} · {} → {} · {}",
+                escape(pr.author()),
+                escape(&pr.head_ref_name),
+                escape(&pr.base_ref_name),
+                updated(pr),
+            );
+            pr_link(repo, pr, "", &details)
+        })
+        .collect()
+}
+
+/// After a list of pull requests, unless it is complete, a button fetching the page after it
+/// and appending it to the list, see app.js. `base` is the URL of the list's pages and `next` the
+/// cursor of the next page.
+fn more_button(out: &mut String, base: &str, next: Option<String>) {
+    if let Some(next) = next {
+        write!(
+            out,
+            r#"<button class="load-more" data-url="{}">Show more</button>"#,
+            escape(&more_url(base, &next))
+        )
+        .unwrap();
+    }
+}
+
+/// The URL of the page of a list starting after `cursor`.
+fn more_url(base: &str, cursor: &str) -> String {
+    format!("{base}?after={}", percent_encode_except(cursor, b"-._~"))
 }
 
 /// A bordered list of links. Past `limit`, the rest are hidden behind a button that shows them.
@@ -867,7 +991,7 @@ async fn repo_page(github: &github::Github, repo: &RepoId) -> Result<Page> {
     let branch_dir = dir.clone();
     let full = repo.full();
     let (prs, branches) = tokio::join!(
-        github.list(&full),
+        github.list(&full, None),
         blocking(move || Ok(rukiew_core::git::branches(&branch_dir)?)),
     );
     let mut page = Page::new(&repo.full(), Some(repo));
@@ -881,22 +1005,10 @@ async fn repo_page(github: &github::Github, repo: &RepoId) -> Result<Page> {
 
     main.push_str(r#"<section class="prs"><h2>Pull requests</h2>"#);
     match prs {
-        Ok(prs) if prs.is_empty() => main.push_str(r#"<p class="empty">None.</p>"#),
-        Ok(prs) => {
-            let items: Vec<String> = prs
-                .iter()
-                .map(|pr| {
-                    let details = format!(
-                        "{} · {} → {} · {}",
-                        escape(pr.author()),
-                        escape(&pr.head_ref_name),
-                        escape(&pr.base_ref_name),
-                        updated(pr),
-                    );
-                    pr_link(repo, pr, "", &details)
-                })
-                .collect();
-            list(&mut main, &items, None);
+        Ok(page) if page.prs.is_empty() => main.push_str(r#"<p class="empty">None.</p>"#),
+        Ok(page) => {
+            list(&mut main, &repo_items(repo, &page.prs), None);
+            more_button(&mut main, &format!("{}/prs", repo.href()), page.next);
         }
         // the local branches are still useful when GitHub can not be reached
         Err(e) => write!(
@@ -970,9 +1082,14 @@ fn review_page(
 
 /// Encode a branch name for a URL path, keeping its `/`s.
 fn percent_encode(text: &str) -> String {
+    percent_encode_except(text, b"-._~/")
+}
+
+/// Percent encode every byte but ASCII letters, digits and `keep`.
+fn percent_encode_except(text: &str, keep: &[u8]) -> String {
     let mut out = String::new();
     for b in text.bytes() {
-        if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
+        if b.is_ascii_alphanumeric() || keep.contains(&b) {
             out.push(b as char);
         } else {
             write!(out, "%{b:02X}").unwrap();
@@ -998,5 +1115,13 @@ mod tests {
         assert_eq!(percent_encode("feature/foo"), "feature/foo");
         assert_eq!(percent_encode("a b#c%d"), "a%20b%23c%25d");
         assert_eq!(percent_encode("ü"), "%C3%BC");
+    }
+
+    #[test]
+    fn cursors_are_encoded() {
+        assert_eq!(
+            more_url("/mine/authored", "Y3Vy+c29y/MQ=="),
+            "/mine/authored?after=Y3Vy%2Bc29y%2FMQ%3D%3D"
+        );
     }
 }

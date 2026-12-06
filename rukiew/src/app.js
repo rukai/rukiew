@@ -67,6 +67,34 @@ document.addEventListener("click", (event) => {
   }
 });
 
+// Fetches the next page of a list of pull requests and appends it to the list,
+// see `more_button` in pages.rs. The button then fetches the page after, or goes away after the last.
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest("button.load-more");
+  if (!button || button.disabled) {
+    return;
+  }
+  button.disabled = true;
+  button.textContent = "Loading…";
+  try {
+    const response = await fetch(button.dataset.url);
+    if (!response.ok) {
+      throw new Error(await response.text());
+    }
+    const page = await response.json();
+    button.previousElementSibling.insertAdjacentHTML("beforeend", page.html);
+    if (!page.next) {
+      button.remove();
+      return;
+    }
+    button.dataset.url = page.next;
+    button.textContent = "Show more";
+  } catch (error) {
+    button.textContent = `Failed: ${error.message}. Retry`;
+  }
+  button.disabled = false;
+});
+
 // Marks a unit as reviewed, moving it below the `--- reviewed ---` separator, or back above it.
 // Every file is on the page twice, above and below the separator, see html.rs,
 // so a unit only moves to the other copy of its file. The server only stores the mark.
