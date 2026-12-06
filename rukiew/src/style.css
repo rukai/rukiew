@@ -446,7 +446,12 @@ a.pr:hover {
 }
 
 .dot.s-other { background: #fff; border: 1.5px solid #1f2328; }
-.dot.s-draft { background: #d1d9e0; border: 1.5px dashed #8c959f; }
+/* evenly spaced dashes, a dashed border is drawn unevenly around a circle */
+.dot.s-draft {
+  background:
+    radial-gradient(closest-side, #d1d9e0 calc(100% - 2px), transparent calc(100% - 1.5px)),
+    repeating-conic-gradient(#8c959f 0 15deg, transparent 15deg 30deg);
+}
 .dot.s-approved { background: #1a7f37; }
 .dot.s-failing { background: #cf222e; }
 .dot.s-merged { background: #8250df; }
