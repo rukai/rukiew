@@ -368,7 +368,9 @@ Pages:
     No local refs are created and the working tree is not touched, so the PR does not need to be checked out.
   * The top of the main area shows the PR's description, as rendered by GitHub, followed by a feedback box with Approve, Reject (request changes) and Feedback (comment) buttons that submit a review on GitHub.
     Reject and Feedback need some text, Approve does not.
-  * The left pane lists the CI checks of the PR's head commit between the PR's details and the tree of changes, each linking to its details and marked as passed, failed, running or skipped.
+  * The left pane lists the CI checks of the PR's latest commit between the PR's details and the tree of changes, each linking to its details and marked as passed, failed, running or skipped.
+    The list refreshes itself without reloading the page: every 15 seconds while a check is running, otherwise every minute while the PR is open, and never while the tab is hidden.
+    The checks are always those of the latest commit, so when commits are pushed after the page loaded, a notice at the top of the page says so and offers to refresh to review them.
   * Descriptions are written by anyone, so pages only run scripts served by rukiew itself, enforced with a Content-Security-Policy.
 * `/repo/<owner>/<name>/branch/<branch>` reviews a local branch against the merge base with main/master.
   The checked out branch includes uncommitted changes.

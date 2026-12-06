@@ -73,9 +73,12 @@ nav .title {
 }
 
 /* the CI checks of a pull request */
+#checks:not(:empty) {
+  border-bottom: 1px solid var(--border);
+}
+
 nav ul.checks {
   padding: 6px 6px;
-  border-bottom: 1px solid var(--border);
 }
 
 nav ul.checks li {
@@ -489,6 +492,20 @@ button.danger:hover {
 section.pr-top {
   max-width: 900px;
   margin-bottom: 16px;
+}
+
+.new-commits {
+  margin-bottom: 8px;
+  padding: 8px 12px;
+  background: #fff8c5;
+  border: 1px solid #d4a72c;
+  border-radius: 6px;
+  color: #7d4e00;
+}
+
+.new-commits a {
+  color: var(--link);
+  font-weight: 600;
 }
 
 .description {

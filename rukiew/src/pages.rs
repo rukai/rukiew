@@ -12,6 +12,8 @@
 //! see [`Mark`].
 //! A pull request's review page submits a review on GitHub by a POST to
 //! `/repo/<owner>/<name>/pr/<number>/review`, see [`ReviewRequest`].
+//! A pull request's review page keeps its CI checks up to date, and finds out about new commits,
+//! by polling `/repo/<owner>/<name>/pr/<number>/checks`, see [`checks_update`].
 //! The pages' script is served from `/app.js`, as the pages only run scripts served by rukiew, see `main.rs`.
 //! Every page is recomputed on load, so refreshing picks up new changes.
 
@@ -248,6 +250,15 @@ pub fn respond(url: &str) -> Reply {
             ..Reply::page(200, SCRIPT.to_owned())
         };
     }
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    if let ["repo", owner, name, "pr", number, "checks"] =
+        path.trim_matches('/').split('/').collect::<Vec<_>>()[..]
+    {
+        let (Some(repo), Ok(number)) = (RepoId::parse(owner, name), number.parse()) else {
+            return Reply::not_found();
+        };
+        return checks_update(&repo, number);
+    }
     let Some(view) = route(url) else {
         return Reply::not_found();
     };
@@ -406,7 +417,7 @@ fn render(view: &View) -> Result<Page> {
             let title = format!("#{} {}", pr.number, pr.title);
             let target = state::review_target(&repo.full(), "pr", &number.to_string());
             let mut page = review_page(&state, repo, &dir, target, title, heading, &old, &new);
-            page.checks = checks(&pr.checks);
+            page.checks = checks_box(repo, &pr);
             page.main = format!("{}{}", pr_top(repo, &pr), page.main);
             Ok(page)
         }
@@ -631,7 +642,45 @@ fn pr_link(repo: &RepoId, pr: &github::PullRequest, prefix: &str, details: &str)
     )
 }
 
-/// The CI checks of a pull request, each linking to its details, for the left pane.
+/// The CI checks of a pull request in the left pane, kept up to date by the page's script from
+/// [`checks_update`]. `data-head` is the commit the page reviews, so the script can tell when newer
+/// commits are pushed.
+fn checks_box(repo: &RepoId, pr: &github::PullRequest) -> String {
+    format!(
+        r#"<div id="checks" data-url="{}/pr/{}/checks" data-head="{}" data-open="{}" data-pending="{}">{}</div>"#,
+        repo.href(),
+        pr.number,
+        escape(&pr.head_ref_oid),
+        pr.is_open(),
+        any_pending(&pr.checks),
+        checks(&pr.checks),
+    )
+}
+
+fn any_pending(checks: &[github::Check]) -> bool {
+    checks.iter().any(|c| c.outcome == github::Outcome::Pending)
+}
+
+/// The answer to the page's script polling for a pull request's latest commit and its CI checks.
+fn checks_update(repo: &RepoId, number: u64) -> Reply {
+    match github::checks(&repo.full(), number) {
+        Ok(head) => {
+            let json = serde_json::json!({
+                "head": head.head_ref_oid,
+                "open": head.is_open(),
+                "pending": any_pending(&head.checks),
+                "html": checks(&head.checks),
+            });
+            Reply {
+                content_type: "application/json",
+                ..Reply::page(200, json.to_string())
+            }
+        }
+        Err(e) => Reply::plain(500, format!("{e:#}")),
+    }
+}
+
+/// The CI checks of a pull request, each linking to its details.
 fn checks(checks: &[github::Check]) -> String {
     if checks.is_empty() {
         return String::new();
@@ -671,7 +720,7 @@ fn pr_top(repo: &RepoId, pr: &github::PullRequest) -> String {
         &pr.body_html
     };
     format!(
-        r#"<section class="pr-top"><div class="description">{description}</div><form class="feedback" data-action="{}/pr/{}/review"><textarea name="body" rows="3" placeholder="Feedback"></textarea><div class="buttons"><button type="button" class="approve" data-event="approve">Approve</button><button type="button" class="reject" data-event="request-changes">Reject</button><button type="button" data-event="comment">Feedback</button><span class="outcome"></span></div></form></section>"#,
+        r#"<section class="pr-top"><div id="new-commits" class="new-commits" hidden>New commits were pushed since this page loaded. <a href="">Refresh</a> to review them.</div><div class="description">{description}</div><form class="feedback" data-action="{}/pr/{}/review"><textarea name="body" rows="3" placeholder="Feedback"></textarea><div class="buttons"><button type="button" class="approve" data-event="approve">Approve</button><button type="button" class="reject" data-event="request-changes">Reject</button><button type="button" data-event="comment">Feedback</button><span class="outcome"></span></div></form></section>"#,
         repo.href(),
         pr.number,
     )

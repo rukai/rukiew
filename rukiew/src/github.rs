@@ -23,10 +23,9 @@ fragment Pr on PullRequest {
 }
 "#;
 
-/// The fields of a pull request only fetched by [`view`]. Fetching every check is too slow for a
-/// list of pull requests, GitHub times out.
-const VIEW_FIELDS: &str = r#"
-  bodyHTML
+/// The fields of a pull request only fetched by [`view`] and [`checks`]. Fetching every check is too
+/// slow for a list of pull requests, GitHub times out.
+const CHECK_FIELDS: &str = r#"
   checks: commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
     __typename
     ... on CheckRun { name status conclusion detailsUrl checkSuite { workflowRun { workflow { name } } } }
@@ -100,6 +99,10 @@ pub enum Status {
 }
 
 impl PullRequest {
+    pub fn is_open(&self) -> bool {
+        self.state == PrState::Open
+    }
+
     pub fn author(&self) -> &str {
         self.author.as_ref().map_or("ghost", |a| &a.login)
     }
@@ -328,13 +331,19 @@ fn git_line(dir: &Path, args: &[&str]) -> Result<String> {
         .to_owned())
 }
 
-/// Run a GraphQL query that uses the [`PR_FIELDS`] fragment, returning its `data`.
+/// Run a GraphQL query, returning its `data`. The query can use the [`PR_FIELDS`] fragment.
 fn graphql<T: for<'de> Deserialize<'de>>(query: &str, variables: &[(&str, &str)]) -> Result<T> {
     #[derive(Deserialize)]
     struct Response<T> {
         data: T,
     }
-    let query = format!("query={PR_FIELDS}{query}");
+    // GraphQL refuses a query defining a fragment it does not use
+    let fragment = if query.contains("...Pr") {
+        PR_FIELDS
+    } else {
+        ""
+    };
+    let query = format!("query={fragment}{query}");
     let variables: Vec<String> = variables.iter().map(|(k, v)| format!("{k}={v}")).collect();
     let mut args = vec!["api", "graphql", "-f", &query];
     for variable in &variables {
@@ -463,7 +472,47 @@ pub fn view(name_with_owner: &str, number: u64) -> Result<PullRequest> {
         &format!(
             r#"
 query($owner: String!, $name: String!) {{
-  repository(owner: $owner, name: $name) {{ pullRequest(number: {number}) {{ ...Pr {VIEW_FIELDS} }} }}
+  repository(owner: $owner, name: $name) {{ pullRequest(number: {number}) {{ ...Pr bodyHTML {CHECK_FIELDS} }} }}
+}}"#
+        ),
+        &[("owner", owner), ("name", name)],
+    )?;
+    Ok(data.repository.pull_request)
+}
+
+/// The latest commit of a pull request and its CI checks, see [`checks`].
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Head {
+    pub head_ref_oid: String,
+    state: PrState,
+    #[serde(deserialize_with = "head_checks")]
+    pub checks: Vec<Check>,
+}
+
+impl Head {
+    pub fn is_open(&self) -> bool {
+        self.state == PrState::Open
+    }
+}
+
+/// The latest commit of a pull request and its CI checks, cheaper to fetch than [`view`].
+pub fn checks(name_with_owner: &str, number: u64) -> Result<Head> {
+    #[derive(Deserialize)]
+    struct Data {
+        repository: Repo,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Repo {
+        pull_request: Head,
+    }
+    let (owner, name) = split_repo(name_with_owner)?;
+    let data: Data = graphql(
+        &format!(
+            r#"
+query($owner: String!, $name: String!) {{
+  repository(owner: $owner, name: $name) {{ pullRequest(number: {number}) {{ headRefOid state {CHECK_FIELDS} }} }}
 }}"#
         ),
         &[("owner", owner), ("name", name)],

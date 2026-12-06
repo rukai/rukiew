@@ -182,3 +182,48 @@ document.addEventListener("click", async (event) => {
     }
   }
 });
+
+// Keeps a pull request's CI checks up to date, see `checks_box` in pages.rs.
+// The checks are always those of the latest commit, which may be newer than the reviewed one:
+// then the user is told to refresh. Polls faster while a check is running, and not at all
+// while the tab is hidden or once the pull request is closed with no check running.
+const checksBox = document.getElementById("checks");
+if (checksBox) {
+  let state = {
+    head: checksBox.dataset.head,
+    open: checksBox.dataset.open === "true",
+    pending: checksBox.dataset.pending === "true",
+  };
+  let timer = null;
+
+  const schedule = () => {
+    clearTimeout(timer);
+    if (document.hidden || !(state.open || state.pending)) {
+      return;
+    }
+    timer = setTimeout(poll, state.pending ? 15000 : 60000);
+  };
+
+  const poll = async () => {
+    try {
+      const response = await fetch(checksBox.dataset.url);
+      if (response.ok) {
+        state = await response.json();
+        checksBox.innerHTML = state.html;
+        document.getElementById("new-commits").hidden = state.head === checksBox.dataset.head;
+      }
+    } catch {
+      // offline or rukiew stopped, try again later
+    }
+    schedule();
+  };
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      clearTimeout(timer);
+    } else {
+      poll();
+    }
+  });
+  schedule();
+}
