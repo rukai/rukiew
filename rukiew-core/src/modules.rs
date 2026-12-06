@@ -190,6 +190,7 @@ fn parse_cargo(text: &str) -> CargoPkg {
 type Found<'a> = (String, Vec<String>, &'a str, &'a [Elem], bool);
 
 /// Build every module of a revision, keyed by module path.
+#[tracing::instrument(name = "diff: build modules", skip_all)]
 pub fn build<'a>(
     rev: &Revision,
     files: &'a BTreeMap<String, ParsedFile>,

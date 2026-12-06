@@ -32,6 +32,7 @@ pub struct Page {
 
 /// Render a review. `reviewed` maps the key of each unit marked as reviewed to the hash it had
 /// when it was marked. A unit whose hash has since changed is no longer reviewed.
+#[tracing::instrument(name = "render: html", skip_all)]
 pub fn render(review: &Review, reviewed: &BTreeMap<String, String>) -> Page {
     let mut r = Renderer {
         main: String::new(),
@@ -49,7 +50,8 @@ pub fn render(review: &Review, reviewed: &BTreeMap<String, String>) -> Page {
     let mut below = String::new();
     let mut any_reviewed = false;
     for (index, file) in review.files.iter().enumerate() {
-        let parts = r.file(file, index);
+        let parts =
+            tracing::info_span!("render: file", file = file.path).in_scope(|| r.file(file, index));
         any_reviewed |= parts.units.iter().any(|u| u.reviewed);
         main.push_str(&parts.html(false));
         below.push_str(&parts.html(true));

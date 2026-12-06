@@ -45,6 +45,7 @@ struct Parsed {
     errors: BTreeMap<String, String>,
 }
 
+#[tracing::instrument(name = "diff: parse revision", skip_all)]
 fn parse_revision(rev: &Revision) -> Parsed {
     let mut files = BTreeMap::new();
     let mut errors = BTreeMap::new();
@@ -89,6 +90,7 @@ fn parent_path(p: &ModulePath) -> Option<ModulePath> {
 ///
 /// Diffing never fails as a whole: a file that cannot be processed is
 /// reported as [`FileContent::Error`] alongside a plain text diff.
+#[tracing::instrument(name = "diff", skip_all)]
 pub fn diff(repo_name: &str, old: &Revision, new: &Revision) -> Review {
     let old_parsed = parse_revision(old);
     let new_parsed = parse_revision(new);
@@ -256,7 +258,8 @@ pub fn diff(repo_name: &str, old: &Revision, new: &Revision) -> Review {
         if change == ModuleChange::Modified && !plan.has_changes() {
             continue;
         }
-        let scope = world.render_module_scope(path);
+        let scope = tracing::info_span!("diff: module", file = src.file)
+            .in_scope(|| world.render_module_scope(path));
         let header = module_header(path, &change);
         let file_change = match (old.get(src.file).is_some(), new.get(src.file).is_some()) {
             (false, true) => FileChange::Added,
@@ -317,10 +320,12 @@ pub fn diff(repo_name: &str, old: &Revision, new: &Revision) -> Review {
             .get(path)
             .map(String::from_utf8_lossy)
             .unwrap_or_default();
+        let rows =
+            tracing::info_span!("diff: text file", file = path).in_scope(|| textdiff::diff(&o, &n));
         files.push(FileDiff {
             path: path.to_owned(),
             change: file_change(old, new, path),
-            content: FileContent::Text(textdiff::diff(&o, &n)),
+            content: FileContent::Text(rows),
         });
     }
 

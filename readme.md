@@ -54,3 +54,8 @@ This project was initially designed, scoped out and examples + test cases writte
 Then LLMs were used for all implementation and further test cases.
 The vast majority of the implementation is entirely unreviewed.
 I believe it is very important to review code, hence I built this project, but this is just a weekend project for me, so I cant afford that kind of time for it.
+
+### Finding out why a page is slow
+
+Run `cargo run --release -p rukiew -- --port 8000 --trace trace.json` (stop the systemd service first, or pass `--port`), load the slow pages, then stop rukiew with Ctrl+C.
+Open `trace.json` in <https://ui.perfetto.dev> to see each request as a timeline of the `gh` and `git` commands it ran and each step of diffing and rendering.

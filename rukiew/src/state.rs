@@ -108,6 +108,7 @@ pub fn path() -> Result<PathBuf> {
 }
 
 /// Read the state, which is empty if it was never saved.
+#[tracing::instrument(name = "state: load", skip_all)]
 pub fn load() -> Result<State> {
     let path = path()?;
     match std::fs::read(&path) {
@@ -129,6 +130,7 @@ pub fn update(change: impl FnOnce(&mut State)) -> Result<()> {
 }
 
 /// Write the state, replacing the file in one step so a reader never sees it half written.
+#[tracing::instrument(name = "state: save", skip_all)]
 pub fn save(state: &State) -> Result<()> {
     let path = path()?;
     let dir = path.parent().unwrap();
