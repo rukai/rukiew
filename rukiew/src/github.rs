@@ -105,7 +105,7 @@ fn git_line(dir: &Path, args: &[&str]) -> Result<String> {
 pub fn mine() -> Result<Mine> {
     let search = |filter: &[&str]| -> Result<Vec<PullRequest>> {
         let base = [
-            "search", "prs", "--state", "open", "--limit", "100", "--json",
+            "search", "prs", "--state", "open", "--sort", "updated", "--limit", "100", "--json",
         ];
         gh_json(&[&base[..], &[SEARCH_FIELDS], filter].concat())
     };
