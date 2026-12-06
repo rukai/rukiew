@@ -139,7 +139,7 @@ impl Renderer {
         .unwrap();
         write!(
             self.tree,
-            r#"<li class="file"><a href="\#{id}" class="{change}" title="{path}">{path}</a>"#
+            r##"<li class="file"><a href="#{id}" class="{change}" title="{path}">{path}</a>"##
         )
         .unwrap();
         match &file.content {
@@ -181,7 +181,7 @@ impl Renderer {
         }
         write!(
             self.tree,
-            r#"<li class="module"><a href="\#{id}" class="{change}">{label}</a><ul>"#
+            r##"<li class="module"><a href="#{id}" class="{change}">{label}</a><ul>"##
         )
         .unwrap();
         write!(self.main, r#"<div class="module" id="{id}">"#).unwrap();
@@ -263,7 +263,7 @@ impl Renderer {
                 _ => String::new(),
             };
             self.tree(&format!(
-                r#"<li class="item"><a href="\#{id}"><span class="mark {class}">{mark}</span>{name}{note}</a>"#
+                r##"<li class="item"><a href="#{id}"><span class="mark {class}">{mark}</span>{name}{note}</a>"##
             ));
         }
         write!(self.main, r#"<div class="item" id="{id}">"#).unwrap();
