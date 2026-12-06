@@ -317,6 +317,22 @@ Reviewed module items are not hidden or compressed but instead put at the bottom
 
 Also color the background differently in the section containing the reviewed module items.
 
+What is marked as a whole:
+
+* each module item of a file's module, such as a function, impl block or inline module, including everything nested within it.
+* an ordered list of grouped items, such as consecutive `use` statements or constants, is a single unit.
+* the module's inner attributes are a single unit.
+* unchanged items shown as context belong to the item after them, so a struct shown before its changed impl block moves with it.
+* a non-Rust file, or a Rust file that failed to parse, is a single unit.
+
+Each reviewed file keeps its file heading and `mod` block below the separator, so the item's context is still visible.
+The left pane keeps its order and shows reviewed items dimmed with a ✓.
+
+Marks are kept per review (a PR or a local branch) in rukiew's state file.
+A mark records the item's key (file path, item kind and name) and a hash of its diff.
+When the item's diff changes, such as after a new push, the mark no longer applies and the item is shown as unreviewed again.
+Marking happens in the page without reloading it, the server only records the mark.
+
 ### keyboard navigation
 
 provide some sort of mechanism for a currently selected module item:

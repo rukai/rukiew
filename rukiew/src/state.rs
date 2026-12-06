@@ -14,6 +14,11 @@ pub struct State {
     /// Local clones of GitHub repos, keyed by `owner/name`.
     #[serde(default)]
     pub repos: BTreeMap<String, RepoState>,
+    /// The units of each review marked as reviewed, keyed by [`review_target`].
+    /// Each maps a unit's key to the hash of its contents when it was marked,
+    /// so a unit that changed since is no longer reviewed, see [`crate::html`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reviews: BTreeMap<String, BTreeMap<String, String>>,
     /// Fields this version does not know about, such as those written by a newer rukiew,
     /// kept so saving does not drop them.
     #[serde(flatten)]
@@ -84,6 +89,12 @@ impl State {
         clones.sort_by_key(|c| c.primary.to_lowercase());
         clones
     }
+}
+
+/// Identifies a review in [`State::reviews`], such as `owner/name/pr/12` or `owner/name/branch/main`.
+/// GitHub names are case insensitive, so the repo is lowercased.
+pub fn review_target(name_with_owner: &str, kind: &str, name: &str) -> String {
+    format!("{}/{kind}/{name}", name_with_owner.to_lowercase())
 }
 
 /// The path of the state file.

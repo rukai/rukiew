@@ -8,12 +8,15 @@
 //! A page about a repo that is not registered asks the user to run `rukiew --register` in its clone.
 //! A page about a repo whose registered clone is gone offers to unregister it, by a POST to
 //! `/repo/<owner>/<name>/unregister`.
+//! A review page marks a unit as reviewed, or no longer reviewed, by a POST to `/reviewed`,
+//! see [`Mark`].
 //! Every page is recomputed on load, so refreshing picks up new changes.
 
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
+use serde::Deserialize;
 
 use crate::html::escape;
 use crate::{github, html, state};
@@ -129,9 +132,23 @@ impl std::fmt::Display for BrokenClone {
 
 impl std::error::Error for BrokenClone {}
 
-/// The response to a POST request, the only one being `/repo/<owner>/<name>/unregister`.
-pub fn respond_post(url: &str) -> Reply {
+/// The body of a POST to `/reviewed`, sent by the page's script when a unit is marked.
+#[derive(Deserialize)]
+struct Mark {
+    /// The review, see [`state::review_target`].
+    target: String,
+    /// The unit's key and hash, see [`html`].
+    key: String,
+    hash: String,
+    reviewed: bool,
+}
+
+/// The response to a POST request: `/repo/<owner>/<name>/unregister` or `/reviewed`.
+pub fn respond_post(url: &str, body: &str) -> Reply {
     let path = url.split(['?', '#']).next().unwrap_or(url);
+    if path == "/reviewed" {
+        return mark(body);
+    }
     let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
     let ["repo", owner, name, "unregister"] = parts[..] else {
         return Reply::not_found();
@@ -159,6 +176,29 @@ pub fn respond_post(url: &str) -> Reply {
             );
             Reply::page(500, page.with_main(&main))
         }
+    }
+}
+
+/// Record a unit as reviewed or no longer reviewed. Answered without a page, the script moves the unit.
+fn mark(body: &str) -> Reply {
+    let result = serde_json::from_str::<Mark>(body)
+        .context("invalid request")
+        .and_then(|mark| {
+            let mut state = state::load()?;
+            let units = state.reviews.entry(mark.target.clone()).or_default();
+            if mark.reviewed {
+                units.insert(mark.key, mark.hash);
+            } else {
+                units.remove(&mark.key);
+                if units.is_empty() {
+                    state.reviews.remove(&mark.target);
+                }
+            }
+            state::save(&state)
+        });
+    match result {
+        Ok(()) => Reply::page(204, String::new()),
+        Err(e) => Reply::page(500, format!("{e:#}")),
     }
 }
 
@@ -212,6 +252,8 @@ struct Page {
     tree: String,
     main: String,
     css: String,
+    /// The review shown, sent back when a unit is marked as reviewed, see [`state::review_target`].
+    target: Option<String>,
 }
 
 impl Page {
@@ -224,6 +266,7 @@ impl Page {
             tree: String::new(),
             main: String::new(),
             css: String::new(),
+            target: None,
         }
     }
 
@@ -246,6 +289,10 @@ impl Page {
             )
             .unwrap();
         }
+        let target = match &self.target {
+            Some(t) => format!(r#" data-target="{}""#, escape(t)),
+            None => String::new(),
+        };
         let heading = if self.heading.is_empty() {
             String::new()
         } else {
@@ -267,7 +314,7 @@ impl Page {
 {heading}
 <ul>{tree}</ul>
 </nav>
-<main id="review">{main}</main>
+<main id="review"{target}>{main}</main>
 <script>
 {SCRIPT}</script>
 </body>
@@ -309,7 +356,10 @@ fn render(view: &View) -> Result<Page> {
                 escape(&pr.author.login),
             );
             let title = format!("#{} {}", pr.number, pr.title);
-            Ok(review_page(repo, &dir, title, heading, &old, &new))
+            let target = state::review_target(&repo.full(), "pr", &number.to_string());
+            Ok(review_page(
+                &state, repo, &dir, target, title, heading, &old, &new,
+            ))
         }
         View::Branch(repo, name) => {
             let Some(dir) = clone_of(&state, repo)? else {
@@ -339,8 +389,10 @@ fn render(view: &View) -> Result<Page> {
                 escape(&branch.name),
             );
             Ok(review_page(
+                &state,
                 repo,
                 &dir,
+                state::review_target(&repo.full(), "branch", &branch.name),
                 branch.name.clone(),
                 heading,
                 &old,
@@ -599,9 +651,12 @@ fn repo_page(repo: &RepoId, dir: &Path) -> Result<Page> {
     Ok(page)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn review_page(
+    state: &state::State,
     repo: &RepoId,
     dir: &Path,
+    target: String,
     title: String,
     heading: String,
     old: &rukiew_core::Revision,
@@ -613,8 +668,10 @@ fn review_page(
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| repo.name.clone());
     let review = rukiew_core::diff(&dir_name, old, new);
-    let rendered = html::render(&review);
+    let reviewed = state.reviews.get(&target).cloned().unwrap_or_default();
+    let rendered = html::render(&review, &reviewed);
     let mut page = Page::new(&title, Some(repo));
+    page.target = Some(target);
     page.heading = heading;
     page.tree = rendered.tree;
     page.css = rendered.css;

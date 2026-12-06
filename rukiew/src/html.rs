@@ -4,7 +4,14 @@
 //! * changes are marked by background color instead of `[- -]` and `{+ +}`
 //! * code is syntax highlighted
 //! * every `…` carries what it stands in for in a `<template>`, expanded by the page's script
+//! * the review is split into units that can be marked as reviewed, see [`Unit`]
+//!
+//! Reviewed units are shown below a `--- reviewed ---` separator.
+//! Every file is rendered twice, once above the separator and once below it, each copy holding
+//! the file's units in that part of the page. A copy without units is hidden, so marking a unit
+//! only moves its element from one copy to the other, which the page's script does without a reload.
 
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
 use rukiew_core::*;
@@ -23,7 +30,9 @@ pub struct Page {
     pub css: String,
 }
 
-pub fn render(review: &Review) -> Page {
+/// Render a review. `reviewed` maps the key of each unit marked as reviewed to the hash it had
+/// when it was marked. A unit whose hash has since changed is no longer reviewed.
+pub fn render(review: &Review, reviewed: &BTreeMap<String, String>) -> Page {
     let mut r = Renderer {
         main: String::new(),
         tree: String::new(),
@@ -32,15 +41,126 @@ pub fn render(review: &Review) -> Page {
         next_id: 0,
         hidden: 0,
         item_depth: 0,
+        reviewed,
+        unit: None,
+        next_unit: 0,
     };
-    for file in &review.files {
-        r.file(file);
+    let mut main = String::new();
+    let mut below = String::new();
+    let mut any_reviewed = false;
+    for (index, file) in review.files.iter().enumerate() {
+        let parts = r.file(file, index);
+        any_reviewed |= parts.units.iter().any(|u| u.reviewed);
+        main.push_str(&parts.html(false));
+        below.push_str(&parts.html(true));
     }
+    let hidden = if any_reviewed { "" } else { " hidden" };
+    write!(
+        main,
+        r#"<div id="reviewed"{hidden}><div class="sep">--- reviewed ---</div>{below}</div>"#
+    )
+    .unwrap();
     Page {
         tree: r.tree,
-        main: r.main,
+        main,
         css: r.classes.css().to_owned(),
     }
+}
+
+/// A part of the review that is marked as reviewed as a whole:
+/// a module item, a list of grouped items such as `use` statements, the module's inner attributes,
+/// or a whole non-Rust file.
+/// Unchanged items shown as context belong to the unit after them.
+struct Unit {
+    /// Identifies the unit across revisions of the review, `None` for context items that have no
+    /// unit after them, which can not be marked.
+    key: Option<String>,
+    reviewed: bool,
+    html: String,
+}
+
+/// A rendered file, put together by [`FileParts::html`].
+struct FileParts {
+    index: usize,
+    id: String,
+    /// The class of the file's heading.
+    change: &'static str,
+    /// The escaped path.
+    path: String,
+    /// The id of a Rust file's `mod` block.
+    module_id: Option<String>,
+    /// Above the units: the `mod` line, or the error of a file that failed to parse.
+    header: String,
+    units: Vec<Unit>,
+    /// After the units, only above the separator: the trailing `…` of the module.
+    trailing: String,
+    /// The closing `}` of the `mod` block.
+    close: String,
+}
+
+impl FileParts {
+    /// The copy of the file above the separator, or below it with the `reviewed` units.
+    /// Element ids of the copy below the separator are suffixed with `-r`.
+    fn html(&self, reviewed: bool) -> String {
+        let markable = self.units.iter().filter(|u| u.key.is_some()).count();
+        let mut units = String::new();
+        let mut shown = 0;
+        for unit in &self.units {
+            if unit.key.is_some() && unit.reviewed == reviewed {
+                shown += 1;
+                units.push_str(&unit.html);
+            } else if unit.key.is_none() && !reviewed {
+                units.push_str(&unit.html);
+            }
+        }
+        // a file without markable units is always shown above the separator
+        let hidden = if shown == 0 && (reviewed || markable > 0) {
+            " hidden"
+        } else {
+            ""
+        };
+        let suffix = if reviewed { "-r" } else { "" };
+        let mut inner = format!(r#"{}<div class="units">{units}</div>"#, self.header);
+        if !reviewed {
+            inner.push_str(&self.trailing);
+        }
+        if let Some(module_id) = &self.module_id {
+            inner = format!(
+                r#"<div class="module" id="{module_id}{suffix}">{inner}{}</div>"#,
+                self.close
+            );
+        }
+        format!(
+            r#"<section class="file" id="{id}{suffix}" data-file="{index}" data-units="{markable}"{hidden}><h2 class="{change}">{path}</h2><div class="code"><div class="lines">{inner}</div></div></section>"#,
+            id = self.id,
+            index = self.index,
+            change = self.change,
+            path = self.path,
+        )
+    }
+}
+
+/// A hash of a unit's contents, which changes when the unit's diff changes.
+/// FNV-1a, as it must stay the same across runs and Rust versions, unlike std's hasher.
+fn hash(contents: &impl std::fmt::Debug) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in format!("{contents:?}").bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
+/// The key of the unit made of `entry` and the context items before it, before disambiguation.
+fn entry_key(file: &str, entry: &ScopeEntry) -> String {
+    match entry {
+        ScopeEntry::Item(item) => format!("{file}\t{:?}\t{}", item.kind, tree_name(item)),
+        ScopeEntry::Group(group) => format!("{file}\t{:?} group", group.kind),
+    }
+}
+
+fn is_context(entry: &ScopeEntry) -> bool {
+    matches!(entry, ScopeEntry::Item(i) if i.change == ItemChange::Context)
 }
 
 pub fn escape(text: &str) -> String {
@@ -99,7 +219,7 @@ fn change_class(kind: SpanKind) -> &'static str {
     }
 }
 
-struct Renderer {
+struct Renderer<'a> {
     main: String,
     tree: String,
     classes: Classes,
@@ -109,9 +229,14 @@ struct Renderer {
     hidden: usize,
     /// How many items the item being rendered is nested in.
     item_depth: usize,
+    reviewed: &'a BTreeMap<String, String>,
+    /// The escaped key of the unit being rendered and whether it is reviewed, for its tree entries.
+    unit: Option<(String, bool)>,
+    /// Numbers the units in page order, so the script can put a moved unit back in its place.
+    next_unit: usize,
 }
 
-impl Renderer {
+impl Renderer<'_> {
     fn id(&mut self) -> String {
         self.next_id += 1;
         format!("n{}", self.next_id)
@@ -123,7 +248,14 @@ impl Renderer {
         }
     }
 
-    fn file(&mut self, file: &FileDiff) {
+    /// The html `render` writes to `main`, without writing it there.
+    fn capture(&mut self, render: impl FnOnce(&mut Self)) -> String {
+        let outer = std::mem::take(&mut self.main);
+        render(self);
+        std::mem::replace(&mut self.main, outer)
+    }
+
+    fn file(&mut self, file: &FileDiff, index: usize) -> FileParts {
         let id = self.id();
         self.hl = Highlighter::new(syntax_for(&file.path));
         let change = match file.change {
@@ -132,38 +264,52 @@ impl Renderer {
             FileChange::Modified => "",
         };
         let path = escape(&file.path);
-        write!(
-            self.main,
-            r#"<section class="file" id="{id}"><h2 class="{change}">{path}</h2><div class="code"><div class="lines">"#
-        )
-        .unwrap();
-        write!(
-            self.tree,
-            r##"<li class="file"><a href="#{id}" class="{change}" title="{path}">{path}</a>"##
-        )
-        .unwrap();
+        let mut parts = FileParts {
+            index,
+            id: id.clone(),
+            change,
+            path: path.clone(),
+            module_id: None,
+            header: String::new(),
+            units: Vec::new(),
+            trailing: String::new(),
+            close: String::new(),
+        };
         match &file.content {
             FileContent::Rust(module) => {
-                self.tree.push_str("<ul>");
-                self.module(module);
-                self.tree.push_str("</ul>");
-            }
-            FileContent::Text(rows) => self.rows(rows, 0),
-            FileContent::Error { message, rows } => {
                 write!(
-                    self.main,
-                    r#"<div class="error">failed to parse: {}</div>"#,
-                    escape(message)
+                    self.tree,
+                    r##"<li class="file"><a href="#{id}" class="{change}" title="{path}">{path}</a><ul>"##
                 )
                 .unwrap();
-                self.rows(rows, 0);
+                self.module(module, &file.path, &mut parts);
+                self.tree.push_str("</ul></li>");
+            }
+            FileContent::Text(rows) | FileContent::Error { rows, .. } => {
+                if let FileContent::Error { message, .. } = &file.content {
+                    parts.header = format!(
+                        r#"<div class="error">failed to parse: {}</div>"#,
+                        escape(message)
+                    );
+                }
+                // the whole file is one unit
+                let key = (file.path.clone(), hash(&file.content));
+                let reviewed = self.is_reviewed(&key);
+                let class = if reviewed { "file reviewed" } else { "file" };
+                write!(
+                    self.tree,
+                    r##"<li class="{class}" data-key="{path}"><a href="#{id}" class="{change}" title="{path}">{path}</a></li>"##
+                )
+                .unwrap();
+                parts
+                    .units
+                    .push(self.unit(Some(key), "", |r| r.rows(rows, 0)));
             }
         }
-        self.main.push_str("</div></div></section>");
-        self.tree.push_str("</li>");
+        parts
     }
 
-    fn module(&mut self, module: &ModuleDiff) {
+    fn module(&mut self, module: &ModuleDiff, file: &str, parts: &mut FileParts) {
         let id = self.id();
         let (change, close) = match &module.change {
             ModuleChange::Added => ("add", SpanKind::Added),
@@ -184,22 +330,137 @@ impl Renderer {
             r##"<li class="module"><a href="#{id}" class="{change}">{label}</a><ul>"##
         )
         .unwrap();
-        write!(self.main, r#"<div class="module" id="{id}">"#).unwrap();
+        parts.module_id = Some(id);
         self.hl.reset();
-        self.line(&module.header, 0);
-        self.scope(&module.scope);
-        self.line(
-            &Line {
-                indent: 0,
-                spans: vec![Span {
-                    kind: close,
-                    text: "}".to_owned(),
-                }],
-            },
-            0,
-        );
-        self.main.push_str("</div>");
+        parts.header = self.capture(|r| r.line(&module.header, 0));
+        self.module_units(&module.scope, file, parts);
+        let close = Line {
+            indent: 0,
+            spans: vec![Span {
+                kind: close,
+                text: "}".to_owned(),
+            }],
+        };
+        parts.close = self.capture(|r| r.line(&close, 0));
         self.tree.push_str("</ul></li>");
+    }
+
+    /// Split a file's module into units, see [`Unit`].
+    fn module_units(&mut self, scope: &ScopeDiff, file: &str, parts: &mut FileParts) {
+        // items of the same kind and name are told apart by their order
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        let mut key = |base: String| {
+            let n = seen.entry(base.clone()).or_insert(0);
+            *n += 1;
+            if *n == 1 {
+                base
+            } else {
+                format!("{base}\t{n}")
+            }
+        };
+        if !scope.inner_attributes.is_empty() {
+            let k = (
+                key(format!("{file}\tinner attributes")),
+                hash(&scope.inner_attributes),
+            );
+            let unit = self.unit(Some(k), "", |r| r.group_entries(&scope.inner_attributes));
+            parts.units.push(unit);
+        }
+        let mut pending: Vec<&ScopeEntry> = Vec::new();
+        for entry in &scope.entries {
+            pending.push(entry);
+            if is_context(entry) {
+                continue;
+            }
+            let k = (key(entry_key(file, entry)), hash(&pending));
+            let class = if grouped(entry) { " decl" } else { "" };
+            let entries = std::mem::take(&mut pending);
+            let unit = self.unit(Some(k), class, |r| r.entries(&entries));
+            parts.units.push(unit);
+        }
+        if !pending.is_empty() {
+            let unit = self.unit(None, "", |r| r.entries(&pending));
+            parts.units.push(unit);
+        }
+        if let Some(e) = &scope.trailing {
+            let gap = !scope.inner_attributes.is_empty() || !scope.entries.is_empty();
+            parts.trailing = self.capture(|r| {
+                if gap {
+                    r.blank();
+                }
+                r.elision(e, BASE, true);
+            });
+        }
+    }
+
+    fn is_reviewed(&self, (key, hash): &(String, String)) -> bool {
+        self.reviewed.get(key) == Some(hash)
+    }
+
+    /// A unit, with the button that marks it as reviewed.
+    /// `key` is the unit's key and hash, `class` extra classes of its element.
+    ///
+    /// A unit starts with the blank row separating it from the unit before it,
+    /// hidden by CSS when there is no unit before it or when both are grouped module declarations.
+    fn unit(
+        &mut self,
+        key: Option<(String, String)>,
+        class: &str,
+        body: impl FnOnce(&mut Self),
+    ) -> Unit {
+        let reviewed = key.as_ref().is_some_and(|k| self.is_reviewed(k));
+        self.unit = key.as_ref().map(|(k, _)| (escape(k), reviewed));
+        self.next_unit += 1;
+        let i = self.next_unit;
+        let html = self.capture(|r| {
+            match &key {
+                Some((k, h)) => {
+                    let label = if reviewed {
+                        "Reviewed ✓"
+                    } else {
+                        "Mark reviewed"
+                    };
+                    write!(
+                        r.main,
+                        r#"<div class="unit{class}" data-key="{}" data-hash="{h}" data-i="{i}"><div class="r gap"> </div><div class="rvw"><button class="rv">{label}</button></div>"#,
+                        escape(k)
+                    )
+                    .unwrap();
+                }
+                None => write!(
+                    r.main,
+                    r#"<div class="loose" data-i="{i}"><div class="r gap"> </div>"#
+                )
+                .unwrap(),
+            }
+            body(r);
+            r.main.push_str("</div>");
+        });
+        self.unit = None;
+        Unit {
+            key: key.map(|(k, _)| k),
+            reviewed,
+            html,
+        }
+    }
+
+    /// Entries of a scope, separated by blank rows except between grouped ones.
+    fn entries(&mut self, entries: &[&ScopeEntry]) {
+        let mut prev: Option<&ScopeEntry> = None;
+        for &entry in entries {
+            if prev.is_some_and(|p| !(grouped(p) && grouped(entry))) {
+                self.blank();
+            }
+            self.entry(entry);
+            prev = Some(entry);
+        }
+    }
+
+    fn entry(&mut self, entry: &ScopeEntry) {
+        match entry {
+            ScopeEntry::Item(item) => self.item(item),
+            ScopeEntry::Group(group) => self.group_entries(&group.entries),
+        }
     }
 
     fn scope(&mut self, scope: &ScopeDiff) {
@@ -214,10 +475,7 @@ impl Renderer {
                 self.blank();
             }
             first = false;
-            match entry {
-                ScopeEntry::Item(item) => self.item(item),
-                ScopeEntry::Group(group) => self.group_entries(&group.entries),
-            }
+            self.entry(entry);
             prev = Some(entry);
         }
         if let Some(e) = &scope.trailing {
@@ -262,8 +520,15 @@ impl Renderer {
                 }
                 _ => String::new(),
             };
+            let mut li = r#"class="item""#.to_owned();
+            if self.item_depth == 0
+                && let Some((key, reviewed)) = &self.unit
+            {
+                let reviewed = if *reviewed { " reviewed" } else { "" };
+                li = format!(r#"class="item{reviewed}" data-key="{key}""#);
+            }
             self.tree(&format!(
-                r##"<li class="item"><a href="#{id}"><span class="mark {class}">{mark}</span>{name}{note}</a>"##
+                r##"<li {li}><a href="#{id}"><span class="mark {class}">{mark}</span>{name}{note}</a>"##
             ));
         }
         write!(self.main, r#"<div class="item" id="{id}">"#).unwrap();
@@ -458,4 +723,120 @@ fn first_indent(item: &ItemDiff) -> usize {
             _ => None,
         })
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn review(old: &[(&str, &str)], new: &[(&str, &str)]) -> Review {
+        let old: Revision = old.iter().copied().collect();
+        let new: Revision = new.iter().copied().collect();
+        diff("example", &old, &new)
+    }
+
+    /// The (key, hash) of every unit in the main area, in page order, unescaped.
+    fn units(main: &str) -> Vec<(String, String)> {
+        main.split(r#" data-key=""#)
+            .skip(1)
+            .map(|unit| {
+                let (key, rest) = unit.split_once('"').unwrap();
+                let hash = &rest[r#" data-hash=""#.len()..][..16];
+                (
+                    key.replace("&quot;", "\"")
+                        .replace("&lt;", "<")
+                        .replace("&gt;", ">")
+                        .replace("&amp;", "&"),
+                    hash.to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    /// The html of the `n`th unit in the main area.
+    fn unit_html(main: &str, n: usize) -> &str {
+        main.split(r#" data-key=""#).nth(n + 1).unwrap()
+    }
+
+    const OLD: &str = "struct S;\n\nfn a() {\n    one();\n}\n\nfn b() {\n    two();\n}\n";
+
+    #[test]
+    fn units_keep_their_key_and_change_their_hash() {
+        let first = review(
+            &[("lib.rs", OLD)],
+            &[("lib.rs", &OLD.replace("one", "uno"))],
+        );
+        let second = review(
+            &[("lib.rs", OLD)],
+            &[("lib.rs", &OLD.replace("one", "uno").replace("two", "dos"))],
+        );
+        let first = units(&render(&first, &BTreeMap::new()).main);
+        let second = units(&render(&second, &BTreeMap::new()).main);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].0, "lib.rs\tFunction\tfn a");
+        // fn a is unchanged by the second revision, fn b is new to it
+        assert_eq!(second[0], first[0]);
+        assert_eq!(second.len(), 2);
+
+        let third = review(
+            &[("lib.rs", OLD)],
+            &[("lib.rs", &OLD.replace("one", "eins"))],
+        );
+        let third = units(&render(&third, &BTreeMap::new()).main);
+        assert_eq!(third[0].0, first[0].0);
+        assert_ne!(third[0].1, first[0].1);
+    }
+
+    #[test]
+    fn reviewed_units_are_below_the_separator() {
+        let new = OLD.replace("one", "uno").replace("two", "dos");
+        let review = review(
+            &[("lib.rs", OLD), ("notes.txt", "a\n")],
+            &[("lib.rs", &new), ("notes.txt", "b\n")],
+        );
+        let all = units(&render(&review, &BTreeMap::new()).main);
+        assert_eq!(all.len(), 3);
+        let a = all.iter().find(|(k, _)| k.ends_with("fn a")).unwrap();
+        let notes = all.iter().find(|(k, _)| k == "notes.txt").unwrap();
+        let marks: BTreeMap<String, String> = [a.clone(), notes.clone()].into_iter().collect();
+        let page = render(&review, &marks);
+
+        let (above, below) = page.main.split_once(r#"<div id="reviewed">"#).unwrap();
+        let keys = |html: &str| units(html).into_iter().map(|(k, _)| k).collect::<Vec<_>>();
+        assert_eq!(
+            keys(above),
+            [all.iter()
+                .find(|(k, _)| k.ends_with("fn b"))
+                .unwrap()
+                .0
+                .clone()]
+        );
+        assert_eq!(keys(below), [a.0.clone(), notes.0.clone()]);
+        // notes.txt is all reviewed, so only its copy below the separator is shown
+        assert!(above.contains(r#"data-file="1" data-units="1" hidden>"#));
+        assert!(below.contains(r#"id="n1-r" data-file="0" data-units="2">"#));
+        assert!(
+            page.tree
+                .contains(r#"class="file reviewed" data-key="notes.txt""#)
+        );
+
+        // a mark of an older version of a unit does not count
+        let stale: BTreeMap<String, String> = [(a.0.clone(), "0".repeat(16))].into_iter().collect();
+        let page = render(&review, &stale);
+        assert!(page.main.contains(r#"<div id="reviewed" hidden>"#));
+    }
+
+    #[test]
+    fn context_belongs_to_the_unit_after_it() {
+        let old = "struct S;\n\nimpl S {\n    fn a() {}\n}\n";
+        let new = "struct S;\n\nimpl S {\n    fn a() {}\n    fn b() {}\n}\n";
+        let page = render(
+            &review(&[("lib.rs", old)], &[("lib.rs", new)]),
+            &BTreeMap::new(),
+        );
+        let all = units(&page.main);
+        assert_eq!(all.len(), 1);
+        let unit = unit_html(&page.main, 0);
+        assert!(unit.contains("struct") && unit.contains("impl"));
+    }
 }
