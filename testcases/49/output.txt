@@ -1,0 +1,18 @@
+>>> BAD: a removed visibility after an added comment gets its own row, and fields that only lost a comment or attribute are removed and added again
+===lib.rs
+ mod example {
+     pub struct Foo {
+         pub title: String,
+-        pub,
++        /// `None` for a deleted account.
+~        author: {+Option<+}Author{+>+},
+-        /// Not provided by a search.
+-        #[serde(default)]
+-        pub head_ref_name: String,
+~        pub [-head_ref_oid-]{+head_ref_name+}: String,
+-        #[serde(default)]
+-        pub is_draft: bool,
++        pub is_draft: bool,
++        state: PrState,
+     }
+ }

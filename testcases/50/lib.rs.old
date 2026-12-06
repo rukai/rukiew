@@ -1,0 +1,23 @@
+fn see_other(location: &str) -> Reply {
+    Reply {
+        status: 303,
+        html: String::new(),
+        location: Some(location.to_owned()),
+    }
+}
+
+fn reply(method: Method) -> Reply {
+    match method {
+        Method::Get => respond(),
+        Method::Post => pages::Reply {
+            status: 403,
+            html: "requests from other websites are refused".to_owned(),
+            location: None,
+        },
+        _ => pages::Reply {
+            status: 405,
+            html: "method not allowed".to_owned(),
+            location: None,
+        },
+    }
+}

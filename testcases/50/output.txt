@@ -1,0 +1,24 @@
+>>> BAD: the next removed arm is joined onto the line of an arm whose new body is a block
+===lib.rs
+ mod example {
+     fn see_other(location: &str) -> Reply {
+         Reply {
+-            status: 303,
+-            html: String::new(),
+             location: Some(location.to_owned()),
++            ..Reply::page(303, String::new())
+         }
+     }
+
+     fn reply(method: Method) -> Reply {
+         match method {
+             Method::Get => respond(),
+~            Method::Post =>{+ {+}
+-                    location: None,
+~                pages::Reply[-{ status:-]{+::plain(+}403, [-html: -]"requests from other websites are refused".to_owned()[-}-]{+)+}
++            }
+-                location: None,
+~            _ => pages::Reply[-{ status:-]{+::plain(+}405, [-html: -]"method not allowed".to_owned()[-}-]{+)+},
+         }
+     }
+ }

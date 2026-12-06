@@ -1,0 +1,8 @@
+pub struct Foo {
+    pub title: String,
+    /// `None` for a deleted account.
+    author: Option<Author>,
+    pub head_ref_name: String,
+    pub is_draft: bool,
+    state: PrState,
+}
