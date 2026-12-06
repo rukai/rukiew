@@ -43,9 +43,20 @@ async fn main() -> Result<()> {
         return register(path).await;
     }
 
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", args.port))
-        .await
-        .context("failed to start the web server")?;
+    let listener = match tokio::net::TcpListener::bind(("127.0.0.1", args.port)).await {
+        Ok(listener) => listener,
+        // most likely rukiew is already running, such as the systemd service, so use that one
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && !args.no_open => {
+            let url = format!("http://127.0.0.1:{}/", args.port);
+            eprintln!(
+                "port {} is already in use, not starting a new service, just opening {url} in the browser",
+                args.port
+            );
+            open::that_detached(&url).context("failed to open the browser")?;
+            return Ok(());
+        }
+        Err(e) => return Err(e).context("failed to start the web server"),
+    };
     let addr = listener.local_addr()?;
     let url = format!("http://{addr}/");
     println!("rukiew is serving at {url}");
