@@ -72,6 +72,49 @@ nav .title {
   overflow-wrap: anywhere;
 }
 
+/* the CI checks of a pull request */
+#checks:not(:empty) {
+  border-bottom: 1px solid var(--border);
+}
+
+nav ul.checks {
+  padding: 6px 6px;
+}
+
+nav ul.checks li {
+  display: flex;
+  align-items: center;
+}
+
+nav ul.checks a, nav ul.checks li > span:first-child {
+  flex: 1;
+  min-width: 0;
+  padding: 1px 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+nav ul.checks a {
+  color: var(--link);
+}
+
+.ck {
+  flex: none;
+  width: 18px;
+  text-align: center;
+  font-weight: bold;
+}
+
+.ck.pass { color: #1a7f37; }
+.ck.fail { color: #cf222e; }
+.ck.pending { color: #bf8700; animation: pulse 1.2s ease-in-out infinite; }
+.ck.skipped { color: var(--muted); }
+
+@keyframes pulse {
+  50% { opacity: 0.3; }
+}
+
 nav ul {
   list-style: none;
   margin: 0;
@@ -333,7 +376,9 @@ section.prs > h2 {
 }
 
 a.pr {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   padding: 8px 12px;
   color: inherit;
   text-decoration: none;
@@ -365,6 +410,21 @@ button.show-more:hover {
 a.pr:hover {
   background: var(--pane);
 }
+
+/* the status of a pull request, see pr_link in pages.rs */
+.dot {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  border-radius: 50%;
+}
+
+.dot.s-other { background: #fff; border: 1.5px solid #1f2328; }
+.dot.s-draft { background: #8c959f; }
+.dot.s-approved { background: #1a7f37; }
+.dot.s-failing { background: #cf222e; }
+.dot.s-merged { background: #8250df; }
 
 a.pr .num {
   color: var(--muted);
@@ -426,3 +486,110 @@ button.danger:hover {
   background: #cf222e;
   color: #fff;
 }
+
+/* the top of a pull request's review page: its description and the feedback box */
+
+section.pr-top {
+  max-width: 900px;
+  margin-bottom: 16px;
+}
+
+.new-commits {
+  margin-bottom: 8px;
+  padding: 8px 12px;
+  background: #fff8c5;
+  border: 1px solid #d4a72c;
+  border-radius: 6px;
+  color: #7d4e00;
+}
+
+.new-commits a {
+  color: var(--link);
+  font-weight: 600;
+}
+
+.description {
+  padding: 4px 16px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+
+.description img, .description video {
+  max-width: 100%;
+}
+
+.description pre {
+  padding: 10px 12px;
+  overflow-x: auto;
+  background: var(--pane);
+  border-radius: 6px;
+}
+
+.description pre code {
+  padding: 0;
+}
+
+.description h1, .description h2, .description h3 {
+  font-size: 16px;
+}
+
+.description table {
+  border-collapse: collapse;
+}
+
+.description th, .description td {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+}
+
+.description blockquote {
+  margin-left: 0;
+  padding-left: 12px;
+  border-left: 3px solid var(--border);
+  color: var(--muted);
+}
+
+form.feedback {
+  margin-top: 8px;
+}
+
+form.feedback textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: inherit;
+  resize: vertical;
+}
+
+form.feedback .buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+form.feedback button {
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--pane);
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+form.feedback button:hover { background: #e7ecf0; }
+form.feedback button.approve { border-color: #1a7f37; background: #1f883d; color: #fff; }
+form.feedback button.approve:hover { background: #1a7f37; }
+form.feedback button.reject { border-color: #cf222e; color: #cf222e; background: #fff; }
+form.feedback button.reject:hover { background: #cf222e; color: #fff; }
+form.feedback button:disabled { opacity: 0.5; cursor: default; }
+
+.outcome { color: var(--muted); }
+.outcome.done { color: #1a7f37; }
+.outcome.failed { color: #cf222e; white-space: pre-wrap; }

@@ -40,3 +40,10 @@ Difftastic is close but there a few key differences to what I need:
    * e.g. <https://github.com/Wilfred/difftastic/blob/master/img/reformat.png> the import here is reflowed across multiple lines, I need this reflow to be entirely invisible, showing only the code change.
 3. I need full outer scope context and no irrelevant noise.
    * difftastic still relies on the classic +3 lines of context above and below, but I need the context to be determined structurally
+
+## LLM usage
+
+This project was initially designed, scoped out and examples + test cases written by hand.
+Then LLMs were used for all implementation and further test cases.
+The vast majority of the implementation is entirely unreviewed.
+I believe it is very important to review code, hence I built this project, but this is just a weekend project for me, so I cant afford that kind of time for it.

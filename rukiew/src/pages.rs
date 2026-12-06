@@ -1,7 +1,7 @@
 //! The pages served by rukiew:
 //!
 //! * `/`: the user's open pull requests on all of GitHub, and the registered repos.
-//! * `/repo/<owner>/<name>`: a registered repo's open pull requests and local branches.
+//! * `/repo/<owner>/<name>`: a registered repo's open and recently merged pull requests, and its local branches.
 //! * `/repo/<owner>/<name>/pr/<number>`: the review of a pull request.
 //! * `/repo/<owner>/<name>/branch/<branch>`: the review of a local branch against main/master.
 //!
@@ -10,6 +10,11 @@
 //! `/repo/<owner>/<name>/unregister`.
 //! A review page marks a unit as reviewed, or no longer reviewed, by a POST to `/reviewed`,
 //! see [`Mark`].
+//! A pull request's review page submits a review on GitHub by a POST to
+//! `/repo/<owner>/<name>/pr/<number>/review`, see [`ReviewRequest`].
+//! A pull request's review page keeps its CI checks up to date, and finds out about new commits,
+//! by polling `/repo/<owner>/<name>/pr/<number>/checks`, see [`checks_update`].
+//! The pages' script is served from `/app.js`, as the pages only run scripts served by rukiew, see `main.rs`.
 //! Every page is recomputed on load, so refreshing picks up new changes.
 
 use std::fmt::Write;
@@ -87,6 +92,7 @@ pub struct Reply {
     pub html: String,
     /// Where to redirect to.
     pub location: Option<String>,
+    pub content_type: &'static str,
 }
 
 impl Reply {
@@ -95,6 +101,15 @@ impl Reply {
             status,
             html,
             location: None,
+            content_type: "text/html; charset=utf-8",
+        }
+    }
+
+    /// A reply of plain text, such as an error answering a request made by the pages' script.
+    pub fn plain(status: u16, text: String) -> Reply {
+        Reply {
+            content_type: "text/plain; charset=utf-8",
+            ..Reply::page(status, text)
         }
     }
 
@@ -109,9 +124,8 @@ impl Reply {
     /// Redirect after a POST, so refreshing does not repeat it.
     fn see_other(location: &str) -> Reply {
         Reply {
-            status: 303,
-            html: String::new(),
             location: Some(location.to_owned()),
+            ..Reply::page(303, String::new())
         }
     }
 }
@@ -143,13 +157,28 @@ struct Mark {
     reviewed: bool,
 }
 
-/// The response to a POST request: `/repo/<owner>/<name>/unregister` or `/reviewed`.
+/// The body of a POST to `/repo/<owner>/<name>/pr/<number>/review`, sent by the page's script
+/// to submit a review on GitHub.
+#[derive(Deserialize)]
+struct ReviewRequest {
+    event: github::ReviewEvent,
+    body: String,
+}
+
+/// The response to a POST request: `/repo/<owner>/<name>/unregister`,
+/// `/repo/<owner>/<name>/pr/<number>/review` or `/reviewed`.
 pub fn respond_post(url: &str, body: &str) -> Reply {
     let path = url.split(['?', '#']).next().unwrap_or(url);
     if path == "/reviewed" {
         return mark(body);
     }
     let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+    if let ["repo", owner, name, "pr", number, "review"] = parts[..] {
+        let (Some(repo), Ok(number)) = (RepoId::parse(owner, name), number.parse()) else {
+            return Reply::not_found();
+        };
+        return submit_review(&repo, number, body);
+    }
     let ["repo", owner, name, "unregister"] = parts[..] else {
         return Reply::not_found();
     };
@@ -198,12 +227,38 @@ fn mark(body: &str) -> Reply {
         });
     match result {
         Ok(()) => Reply::page(204, String::new()),
-        Err(e) => Reply::page(500, format!("{e:#}")),
+        Err(e) => Reply::plain(500, format!("{e:#}")),
+    }
+}
+
+/// Submit a review of a pull request on GitHub. Answered without a page, the script shows the outcome.
+fn submit_review(repo: &RepoId, number: u64, body: &str) -> Reply {
+    let result = serde_json::from_str::<ReviewRequest>(body)
+        .context("invalid request")
+        .and_then(|r| github::review(&repo.full(), number, r.event, &r.body));
+    match result {
+        Ok(()) => Reply::page(204, String::new()),
+        Err(e) => Reply::plain(500, format!("{e:#}")),
     }
 }
 
 /// The response to a GET request.
 pub fn respond(url: &str) -> Reply {
+    if url.split(['?', '#']).next() == Some("/app.js") {
+        return Reply {
+            content_type: "text/javascript; charset=utf-8",
+            ..Reply::page(200, SCRIPT.to_owned())
+        };
+    }
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    if let ["repo", owner, name, "pr", number, "checks"] =
+        path.trim_matches('/').split('/').collect::<Vec<_>>()[..]
+    {
+        let (Some(repo), Ok(number)) = (RepoId::parse(owner, name), number.parse()) else {
+            return Reply::not_found();
+        };
+        return checks_update(&repo, number);
+    }
     let Some(view) = route(url) else {
         return Reply::not_found();
     };
@@ -248,6 +303,8 @@ struct Page {
     repo_active: bool,
     /// What is being shown, at the top of the left pane.
     heading: String,
+    /// Below the heading in the left pane: the CI checks of a pull request.
+    checks: String,
     /// `<li>` nodes of the left pane's tree.
     tree: String,
     main: String,
@@ -263,6 +320,7 @@ impl Page {
             repo: repo.cloned(),
             repo_active: false,
             heading: String::new(),
+            checks: String::new(),
             tree: String::new(),
             main: String::new(),
             css: String::new(),
@@ -312,16 +370,17 @@ impl Page {
 <nav id="tree">
 <div class="tabs">{tabs}</div>
 {heading}
+{checks}
 <ul>{tree}</ul>
 </nav>
 <main id="review"{target}>{main}</main>
-<script>
-{SCRIPT}</script>
+<script src="/app.js"></script>
 </body>
 </html>
 "#,
             title = escape(&self.title),
             css = self.css,
+            checks = self.checks,
             tree = self.tree,
             main = self.main,
         )
@@ -353,13 +412,14 @@ fn render(view: &View) -> Result<Page> {
                 escape(&pr.url),
                 escape(&pr.base_ref_name),
                 escape(&pr.head_ref_name),
-                escape(&pr.author.login),
+                escape(pr.author()),
             );
             let title = format!("#{} {}", pr.number, pr.title);
             let target = state::review_target(&repo.full(), "pr", &number.to_string());
-            Ok(review_page(
-                &state, repo, &dir, target, title, heading, &old, &new,
-            ))
+            let mut page = review_page(&state, repo, &dir, target, title, heading, &old, &new);
+            page.checks = checks_box(repo, &pr);
+            page.main = format!("{}{}", pr_top(repo, &pr), page.main);
+            Ok(page)
         }
         View::Branch(repo, name) => {
             let Some(dir) = clone_of(&state, repo)? else {
@@ -517,9 +577,7 @@ fn pr_section(out: &mut String, title: &str, prs: &[github::PullRequest], state:
     }
     let mut items = Vec::new();
     for pr in prs {
-        let Some(full) = pr.repository.as_ref().map(|r| &r.name_with_owner) else {
-            continue;
-        };
+        let full = &pr.repository.name_with_owner;
         let Some(repo) = full.split_once('/').and_then(|(o, n)| RepoId::parse(o, n)) else {
             continue;
         };
@@ -528,7 +586,7 @@ fn pr_section(out: &mut String, title: &str, prs: &[github::PullRequest], state:
         } else {
             " · not registered"
         };
-        let details = format!("{} · {}{registered}", escape(&pr.author.login), updated(pr));
+        let details = format!("{} · {}{registered}", escape(pr.author()), updated(pr));
         items.push(pr_link(&repo, pr, &escape(full), &details));
     }
     list(out, &items, Some(HOME_LIMIT));
@@ -569,11 +627,102 @@ fn pr_link(repo: &RepoId, pr: &github::PullRequest, prefix: &str, details: &str)
     } else {
         ""
     };
+    let (class, label) = match pr.status() {
+        github::Status::Merged => ("s-merged", "Merged"),
+        github::Status::Draft => ("s-draft", "Draft"),
+        github::Status::Failing => ("s-failing", "CI failing"),
+        github::Status::Approved => ("s-approved", "Approved"),
+        github::Status::Other => ("s-other", "Open"),
+    };
     format!(
-        r#"<a class="pr" href="{}/pr/{number}"><div><span class="num">{prefix}#{number}</span> {title}{draft}</div><div class="note">{details}</div></a>"#,
+        r#"<a class="pr" href="{}/pr/{number}"><span class="dot {class}" title="{label}"></span><div><div><span class="num">{prefix}#{number}</span> {title}{draft}</div><div class="note">{details}</div></div></a>"#,
         repo.href(),
         number = pr.number,
         title = escape(&pr.title),
+    )
+}
+
+/// The CI checks of a pull request in the left pane, kept up to date by the page's script from
+/// [`checks_update`]. `data-head` is the commit the page reviews, so the script can tell when newer
+/// commits are pushed.
+fn checks_box(repo: &RepoId, pr: &github::PullRequest) -> String {
+    format!(
+        r#"<div id="checks" data-url="{}/pr/{}/checks" data-head="{}" data-open="{}" data-pending="{}">{}</div>"#,
+        repo.href(),
+        pr.number,
+        escape(&pr.head_ref_oid),
+        pr.is_open(),
+        any_pending(&pr.checks),
+        checks(&pr.checks),
+    )
+}
+
+fn any_pending(checks: &[github::Check]) -> bool {
+    checks.iter().any(|c| c.outcome == github::Outcome::Pending)
+}
+
+/// The answer to the page's script polling for a pull request's latest commit and its CI checks.
+fn checks_update(repo: &RepoId, number: u64) -> Reply {
+    match github::checks(&repo.full(), number) {
+        Ok(head) => {
+            let json = serde_json::json!({
+                "head": head.head_ref_oid,
+                "open": head.is_open(),
+                "pending": any_pending(&head.checks),
+                "html": checks(&head.checks),
+            });
+            Reply {
+                content_type: "application/json",
+                ..Reply::page(200, json.to_string())
+            }
+        }
+        Err(e) => Reply::plain(500, format!("{e:#}")),
+    }
+}
+
+/// The CI checks of a pull request, each linking to its details.
+fn checks(checks: &[github::Check]) -> String {
+    if checks.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from(r#"<ul class="checks">"#);
+    for check in checks {
+        let (class, mark, label) = match check.outcome {
+            github::Outcome::Pass => ("pass", "✓", "passed"),
+            github::Outcome::Fail => ("fail", "✗", "failed"),
+            github::Outcome::Pending => ("pending", "●", "running"),
+            github::Outcome::Skipped => ("skipped", "–", "skipped"),
+        };
+        let name = escape(&check.name);
+        let link = match &check.url {
+            Some(url) => format!(
+                r#"<a href="{}" target="_blank" rel="noopener" title="{name}">{name}</a>"#,
+                escape(url)
+            ),
+            None => format!(r#"<span title="{name}">{name}</span>"#),
+        };
+        write!(
+            out,
+            r#"<li>{link}<span class="ck {class}" title="{label}">{mark}</span></li>"#
+        )
+        .unwrap();
+    }
+    out.push_str("</ul>");
+    out
+}
+
+/// The top of a pull request's review page: its description, and a box to submit a review.
+fn pr_top(repo: &RepoId, pr: &github::PullRequest) -> String {
+    let description = if pr.body_html.trim().is_empty() {
+        r#"<p class="empty">No description provided.</p>"#
+    } else {
+        // rendered and sanitized by GitHub, and the page runs no scripts but rukiew's own
+        &pr.body_html
+    };
+    format!(
+        r#"<section class="pr-top"><div id="new-commits" class="new-commits" hidden>New commits were pushed since this page loaded. <a href="">Refresh</a> to review them.</div><div class="description">{description}</div><form class="feedback" data-action="{}/pr/{}/review"><textarea name="body" rows="3" placeholder="Feedback"></textarea><div class="buttons"><button type="button" class="approve" data-event="approve">Approve</button><button type="button" class="reject" data-event="request-changes">Reject</button><button type="button" data-event="comment">Feedback</button><span class="outcome"></span></div></form></section>"#,
+        repo.href(),
+        pr.number,
     )
 }
 
@@ -597,14 +746,14 @@ fn repo_page(repo: &RepoId, dir: &Path) -> Result<Page> {
 
     main.push_str(r#"<section class="prs"><h2>Pull requests</h2>"#);
     match github::list(&repo.full()) {
-        Ok(prs) if prs.is_empty() => main.push_str(r#"<p class="empty">None open.</p>"#),
+        Ok(prs) if prs.is_empty() => main.push_str(r#"<p class="empty">None.</p>"#),
         Ok(prs) => {
             let items: Vec<String> = prs
                 .iter()
                 .map(|pr| {
                     let details = format!(
                         "{} · {} → {} · {}",
-                        escape(&pr.author.login),
+                        escape(pr.author()),
                         escape(&pr.head_ref_name),
                         escape(&pr.base_ref_name),
                         updated(pr),

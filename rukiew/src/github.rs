@@ -12,44 +12,269 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
-/// The fields of a pull request listed for a repo.
-const LIST_FIELDS: &str = "number,title,author,headRefName,baseRefName,isDraft,updatedAt,url";
-/// The fields of a pull request found by searching all of GitHub.
-const SEARCH_FIELDS: &str = "number,title,author,repository,isDraft,updatedAt,url";
+/// The fields of a pull request, as a GraphQL fragment named `Pr`.
+/// The CI state is that of the head commit, as GitHub shows it on the pull request.
+const PR_FIELDS: &str = r#"
+fragment Pr on PullRequest {
+  number title url isDraft state updatedAt reviewDecision headRefName baseRefName headRefOid
+  author { login }
+  repository { nameWithOwner }
+  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+}
+"#;
+
+/// The fields of a pull request only fetched by [`view`] and [`checks`]. Fetching every check is too
+/// slow for a list of pull requests, GitHub times out.
+const CHECK_FIELDS: &str = r#"
+  checks: commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
+    __typename
+    ... on CheckRun { name status conclusion detailsUrl checkSuite { workflowRun { workflow { name } } } }
+    ... on StatusContext { context state targetUrl }
+  } } } } } }
+"#;
+
+/// How many open pull requests are listed for a repo.
+const OPEN_LIMIT: usize = 100;
+/// How many recently merged pull requests are listed for a repo.
+const MERGED_LIMIT: usize = 20;
+/// How many pull requests are fetched at a time. Finding out the CI state of each is slow for GitHub,
+/// so it times out on large pages.
+const PAGE_SIZE: usize = 50;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequest {
     pub number: u64,
     pub title: String,
-    pub author: Author,
-    /// Not provided by a search.
-    #[serde(default)]
+    /// `None` for a deleted account.
+    author: Option<Author>,
     pub head_ref_name: String,
-    /// Not provided by a search.
-    #[serde(default)]
     pub base_ref_name: String,
-    /// Only provided by a search.
-    pub repository: Option<Repository>,
-    #[serde(default)]
+    pub head_ref_oid: String,
+    pub repository: Repository,
     pub is_draft: bool,
-    #[serde(default)]
+    state: PrState,
+    review_decision: Option<String>,
     pub updated_at: String,
     pub url: String,
-    /// Only provided by [`view`].
-    #[serde(default)]
-    pub head_ref_oid: String,
+    /// Whether CI is failing on the head commit.
+    #[serde(rename = "commits", deserialize_with = "ci_failing")]
+    ci_failing: bool,
+    /// The CI checks of the head commit. Only provided by [`view`].
+    #[serde(default, deserialize_with = "head_checks")]
+    pub checks: Vec<Check>,
+    /// The description, rendered and sanitized by GitHub. Only provided by [`view`].
+    #[serde(rename = "bodyHTML", default)]
+    pub body_html: String,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+enum PrState {
+    Open,
+    Closed,
+    Merged,
 }
 
 #[derive(Debug, Deserialize)]
-pub struct Author {
-    pub login: String,
+struct Author {
+    login: String,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Repository {
     pub name_with_owner: String,
+}
+
+/// The status of a pull request, as shown by the dot next to it in a list.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Status {
+    Merged,
+    Draft,
+    Failing,
+    Approved,
+    /// None of the above, such as a pull request still waiting for review.
+    Other,
+}
+
+impl PullRequest {
+    pub fn is_open(&self) -> bool {
+        self.state == PrState::Open
+    }
+
+    pub fn author(&self) -> &str {
+        self.author.as_ref().map_or("ghost", |a| &a.login)
+    }
+
+    /// The first that applies, in the order of [`Status`]'s variants.
+    pub fn status(&self) -> Status {
+        if self.state == PrState::Merged {
+            Status::Merged
+        } else if self.is_draft {
+            Status::Draft
+        } else if self.ci_failing {
+            Status::Failing
+        } else if self.review_decision.as_deref() == Some("APPROVED") {
+            Status::Approved
+        } else {
+            Status::Other
+        }
+    }
+}
+
+/// A CI check of a pull request: a GitHub Actions job, a check run of a GitHub App, or a commit status.
+#[derive(Debug, Deserialize)]
+#[serde(from = "RawCheck")]
+pub struct Check {
+    pub name: String,
+    pub url: Option<String>,
+    pub outcome: Outcome,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Outcome {
+    Pass,
+    Fail,
+    /// Queued or running.
+    Pending,
+    /// Skipped, or finished without passing or failing.
+    Skipped,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "__typename")]
+enum RawCheck {
+    #[serde(rename_all = "camelCase")]
+    CheckRun {
+        name: String,
+        status: String,
+        conclusion: Option<String>,
+        details_url: Option<String>,
+        check_suite: Option<CheckSuite>,
+    },
+    #[serde(rename_all = "camelCase")]
+    StatusContext {
+        context: String,
+        state: String,
+        target_url: Option<String>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CheckSuite {
+    workflow_run: Option<WorkflowRun>,
+}
+
+#[derive(Deserialize)]
+struct WorkflowRun {
+    workflow: Workflow,
+}
+
+#[derive(Deserialize)]
+struct Workflow {
+    name: String,
+}
+
+impl From<RawCheck> for Check {
+    fn from(raw: RawCheck) -> Check {
+        match raw {
+            RawCheck::CheckRun {
+                name,
+                status,
+                conclusion,
+                details_url,
+                check_suite,
+            } => {
+                let outcome = match (status.as_str(), conclusion.as_deref()) {
+                    ("COMPLETED", Some("SUCCESS")) => Outcome::Pass,
+                    ("COMPLETED", Some("NEUTRAL" | "SKIPPED" | "STALE")) => Outcome::Skipped,
+                    ("COMPLETED", _) => Outcome::Fail,
+                    _ => Outcome::Pending,
+                };
+                // named as GitHub names a job: `<workflow> / <job>`
+                let workflow = check_suite
+                    .and_then(|s| s.workflow_run)
+                    .map(|r| r.workflow.name)
+                    .filter(|w| *w != name);
+                Check {
+                    name: match workflow {
+                        Some(workflow) => format!("{workflow} / {name}"),
+                        None => name,
+                    },
+                    url: details_url,
+                    outcome,
+                }
+            }
+            RawCheck::StatusContext {
+                context,
+                state,
+                target_url,
+            } => Check {
+                name: context,
+                url: target_url,
+                outcome: match state.as_str() {
+                    "SUCCESS" => Outcome::Pass,
+                    "FAILURE" | "ERROR" => Outcome::Fail,
+                    _ => Outcome::Pending,
+                },
+            },
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Nodes<T> {
+    nodes: Vec<T>,
+}
+
+/// The status check rollup of the last commit in a pull request's `commits` connection.
+fn head_rollup<'de, D: serde::Deserializer<'de>, R: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<R>, D::Error> {
+    #[derive(Deserialize)]
+    struct CommitNode<R> {
+        commit: Commit<R>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Commit<R> {
+        status_check_rollup: Option<R>,
+    }
+    let commits = Nodes::<CommitNode<R>>::deserialize(d)?;
+    Ok(commits
+        .nodes
+        .into_iter()
+        .next_back()
+        .and_then(|c| c.commit.status_check_rollup))
+}
+
+fn ci_failing<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    #[derive(Deserialize)]
+    struct Rollup {
+        state: String,
+    }
+    let rollup: Option<Rollup> = head_rollup(d)?;
+    Ok(rollup.is_some_and(|r| matches!(r.state.as_str(), "FAILURE" | "ERROR")))
+}
+
+fn head_checks<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Check>, D::Error> {
+    #[derive(Deserialize)]
+    struct Rollup {
+        contexts: Nodes<Check>,
+    }
+    let rollup: Option<Rollup> = head_rollup(d)?;
+    Ok(rollup.map(|r| r.contexts.nodes).unwrap_or_default())
+}
+
+/// The kinds of review that can be submitted on a pull request.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReviewEvent {
+    Approve,
+    RequestChanges,
+    Comment,
 }
 
 /// The open pull requests on all of GitHub that concern the user.
@@ -81,9 +306,14 @@ fn run(program: &str, dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>> {
         Err(e) => return Err(e).with_context(|| format!("failed to run {program}")),
     };
     if !output.status.success() {
+        // a GraphQL query is long, shown only up to its first line break
+        let shown: Vec<&str> = args
+            .iter()
+            .map(|a| a.split_once('\n').map_or(*a, |(first, _)| first))
+            .collect();
         bail!(
             "`{program} {}` failed: {}",
-            args.join(" "),
+            shown.join(" "),
             String::from_utf8_lossy(&output.stderr).trim()
         );
     }
@@ -101,53 +331,215 @@ fn git_line(dir: &Path, args: &[&str]) -> Result<String> {
         .to_owned())
 }
 
+/// Run a GraphQL query, returning its `data`. The query can use the [`PR_FIELDS`] fragment.
+fn graphql<T: for<'de> Deserialize<'de>>(query: &str, variables: &[(&str, &str)]) -> Result<T> {
+    #[derive(Deserialize)]
+    struct Response<T> {
+        data: T,
+    }
+    // GraphQL refuses a query defining a fragment it does not use
+    let fragment = if query.contains("...Pr") {
+        PR_FIELDS
+    } else {
+        ""
+    };
+    let query = format!("query={fragment}{query}");
+    let variables: Vec<String> = variables.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    let mut args = vec!["api", "graphql", "-f", &query];
+    for variable in &variables {
+        // -f, unlike -F, never turns a value into a number or boolean
+        args.extend(["-f", variable]);
+    }
+    let response: Response<T> = gh_json(&args)?;
+    Ok(response.data)
+}
+
+fn split_repo(name_with_owner: &str) -> Result<(&str, &str)> {
+    name_with_owner
+        .split_once('/')
+        .with_context(|| format!("{name_with_owner} is not of the form owner/name"))
+}
+
 /// The open pull requests on all of GitHub created by the user, and those requesting the user's review.
 pub fn mine() -> Result<Mine> {
-    let search = |filter: &[&str]| -> Result<Vec<PullRequest>> {
-        let base = [
-            "search", "prs", "--state", "open", "--sort", "updated", "--limit", "100", "--json",
-        ];
-        gh_json(&[&base[..], &[SEARCH_FIELDS], filter].concat())
-    };
-    // each search is a network round trip, run them side by side
-    let (authored, review_requested) = std::thread::scope(|s| {
-        let authored = s.spawn(|| search(&["--author", "@me"]));
-        let requested = search(&["--review-requested", "@me"]);
-        (authored.join().unwrap(), requested)
-    });
+    #[derive(Deserialize)]
+    struct Data {
+        authored: Nodes<PullRequest>,
+        requested: Nodes<PullRequest>,
+    }
+    let data: Data = graphql(
+        r#"
+query($authored: String!, $requested: String!) {
+  authored: search(query: $authored, type: ISSUE, first: 100) { nodes { ...Pr } }
+  requested: search(query: $requested, type: ISSUE, first: 100) { nodes { ...Pr } }
+}"#,
+        &[
+            ("authored", "is:pr is:open author:@me sort:updated-desc"),
+            (
+                "requested",
+                "is:pr is:open review-requested:@me sort:updated-desc",
+            ),
+        ],
+    )?;
     Ok(Mine {
-        authored: authored?,
-        review_requested: review_requested?,
+        authored: data.authored.nodes,
+        review_requested: data.requested.nodes,
     })
 }
 
-/// The open pull requests of a repo.
+/// The open and the recently merged pull requests of a repo, most recently updated first.
 pub fn list(name_with_owner: &str) -> Result<Vec<PullRequest>> {
-    gh_json(&[
-        "pr",
-        "list",
-        "--repo",
-        name_with_owner,
-        "--state",
-        "open",
-        "--limit",
-        "100",
-        "--json",
-        LIST_FIELDS,
-    ])
+    let (owner, name) = split_repo(name_with_owner)?;
+    // each is a network round trip, run them side by side
+    let (open, merged) = std::thread::scope(|s| {
+        let merged = s.spawn(|| pull_requests(owner, name, "MERGED", MERGED_LIMIT));
+        let open = pull_requests(owner, name, "OPEN", OPEN_LIMIT);
+        (open, merged.join().unwrap())
+    });
+    let mut prs = open?;
+    prs.extend(merged?);
+    // timestamps are all in the same ISO 8601 form, so they sort as text
+    prs.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    Ok(prs)
 }
 
-/// A single pull request.
+/// The most recently updated pull requests of a repo in the given state, such as `OPEN`.
+fn pull_requests(owner: &str, name: &str, state: &str, limit: usize) -> Result<Vec<PullRequest>> {
+    #[derive(Deserialize)]
+    struct Data {
+        repository: Repo,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Repo {
+        pull_requests: Page,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Page {
+        nodes: Vec<PullRequest>,
+        page_info: PageInfo,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct PageInfo {
+        has_next_page: bool,
+        end_cursor: Option<String>,
+    }
+    let mut prs = Vec::new();
+    let mut after: Option<String> = None;
+    while prs.len() < limit {
+        let first = PAGE_SIZE.min(limit - prs.len());
+        let query = format!(
+            r#"
+query($owner: String!, $name: String!, $after: String) {{
+  repository(owner: $owner, name: $name) {{
+    pullRequests(states: {state}, first: {first}, after: $after, orderBy: {{field: UPDATED_AT, direction: DESC}}) {{
+      nodes {{ ...Pr }}
+      pageInfo {{ hasNextPage endCursor }}
+    }}
+  }}
+}}"#
+        );
+        let mut variables = vec![("owner", owner), ("name", name)];
+        if let Some(after) = &after {
+            variables.push(("after", after));
+        }
+        let data: Data = graphql(&query, &variables)?;
+        let page = data.repository.pull_requests;
+        prs.extend(page.nodes);
+        match page.page_info.end_cursor {
+            Some(cursor) if page.page_info.has_next_page => after = Some(cursor),
+            _ => break,
+        }
+    }
+    Ok(prs)
+}
+
+/// A single pull request, with its description.
 pub fn view(name_with_owner: &str, number: u64) -> Result<PullRequest> {
-    gh_json(&[
-        "pr",
-        "view",
-        &number.to_string(),
-        "--repo",
-        name_with_owner,
-        "--json",
-        &format!("{LIST_FIELDS},headRefOid"),
-    ])
+    #[derive(Deserialize)]
+    struct Data {
+        repository: Repo,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Repo {
+        pull_request: PullRequest,
+    }
+    let (owner, name) = split_repo(name_with_owner)?;
+    let data: Data = graphql(
+        &format!(
+            r#"
+query($owner: String!, $name: String!) {{
+  repository(owner: $owner, name: $name) {{ pullRequest(number: {number}) {{ ...Pr bodyHTML {CHECK_FIELDS} }} }}
+}}"#
+        ),
+        &[("owner", owner), ("name", name)],
+    )?;
+    Ok(data.repository.pull_request)
+}
+
+/// The latest commit of a pull request and its CI checks, see [`checks`].
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Head {
+    pub head_ref_oid: String,
+    state: PrState,
+    #[serde(deserialize_with = "head_checks")]
+    pub checks: Vec<Check>,
+}
+
+impl Head {
+    pub fn is_open(&self) -> bool {
+        self.state == PrState::Open
+    }
+}
+
+/// The latest commit of a pull request and its CI checks, cheaper to fetch than [`view`].
+pub fn checks(name_with_owner: &str, number: u64) -> Result<Head> {
+    #[derive(Deserialize)]
+    struct Data {
+        repository: Repo,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Repo {
+        pull_request: Head,
+    }
+    let (owner, name) = split_repo(name_with_owner)?;
+    let data: Data = graphql(
+        &format!(
+            r#"
+query($owner: String!, $name: String!) {{
+  repository(owner: $owner, name: $name) {{ pullRequest(number: {number}) {{ headRefOid state {CHECK_FIELDS} }} }}
+}}"#
+        ),
+        &[("owner", owner), ("name", name)],
+    )?;
+    Ok(data.repository.pull_request)
+}
+
+/// Submit a review of a pull request. Every kind but an approval needs a body.
+pub fn review(name_with_owner: &str, number: u64, event: ReviewEvent, body: &str) -> Result<()> {
+    let flag = match event {
+        ReviewEvent::Approve => "--approve",
+        ReviewEvent::RequestChanges => "--request-changes",
+        ReviewEvent::Comment => "--comment",
+    };
+    let body = body.trim();
+    if body.is_empty() && !matches!(event, ReviewEvent::Approve) {
+        bail!("write some feedback first");
+    }
+    let number = number.to_string();
+    // `--body=` so a body starting with `-` is not taken for a flag
+    let body_arg = format!("--body={body}");
+    let mut args = vec!["pr", "review", &number, "--repo", name_with_owner, flag];
+    if !body.is_empty() {
+        args.push(&body_arg);
+    }
+    run("gh", None, &args)?;
+    Ok(())
 }
 
 /// Whether a repo is a fork of another repo on GitHub.
