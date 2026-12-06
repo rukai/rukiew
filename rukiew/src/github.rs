@@ -40,13 +40,9 @@ const CHECK_FIELDS: &str = r#"
   } } } } } }
 "#;
 
-/// How many open pull requests are listed for a repo.
-const OPEN_LIMIT: usize = 100;
-/// How many recently merged pull requests are listed for a repo.
-const MERGED_LIMIT: usize = 20;
-/// How many pull requests are fetched at a time. Finding out the CI state of each is slow for GitHub,
-/// so it times out on large pages.
-const PAGE_SIZE: usize = 50;
+/// How many pull requests are fetched at a time: each list shows this many, and fetches as many
+/// again when the user asks for more. Finding out the CI state of each is slow for GitHub.
+const PAGE_SIZE: usize = 10;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -312,10 +308,54 @@ pub enum Action {
     Merge,
 }
 
-/// The open pull requests on all of GitHub that concern the user.
-pub struct Mine {
-    pub authored: Vec<PullRequest>,
-    pub review_requested: Vec<PullRequest>,
+/// A page of a list of pull requests, see [`PAGE_SIZE`].
+pub struct PrPage {
+    pub prs: Vec<PullRequest>,
+    /// The cursor to fetch the next page with, `None` on the last page.
+    pub next: Option<String>,
+}
+
+/// A page of a GraphQL connection of pull requests.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Connection {
+    nodes: Vec<PullRequest>,
+    page_info: PageInfo,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PageInfo {
+    has_next_page: bool,
+    end_cursor: Option<String>,
+}
+
+impl From<Connection> for PrPage {
+    fn from(c: Connection) -> PrPage {
+        PrPage {
+            prs: c.nodes,
+            next: c.page_info.end_cursor.filter(|_| c.page_info.has_next_page),
+        }
+    }
+}
+
+/// The open pull requests on all of GitHub that concern the user, see [`Github::mine`].
+#[derive(Debug, Clone, Copy)]
+pub enum Mine {
+    /// Created by the user.
+    Authored,
+    /// Requesting the user's review.
+    ReviewRequested,
+}
+
+impl Mine {
+    /// As named in a URL.
+    pub fn name(self) -> &'static str {
+        match self {
+            Mine::Authored => "authored",
+            Mine::ReviewRequested => "review-requested",
+        }
+    }
 }
 
 /// The two revisions to diff for a pull request.
@@ -490,60 +530,41 @@ impl Head {
 }
 
 impl Github {
-    /// The open pull requests on all of GitHub created by the user, and those requesting the user's review.
+    /// A page of the open pull requests on all of GitHub that concern the user, most recently
+    /// updated first, starting after the cursor `after`.
     #[tracing::instrument(name = "github: my pull requests", skip_all)]
-    pub async fn mine(&self) -> Result<Mine> {
+    pub async fn mine(&self, which: Mine, after: Option<&str>) -> Result<PrPage> {
         #[derive(Deserialize)]
         struct Data {
-            authored: Nodes<PullRequest>,
-            requested: Nodes<PullRequest>,
+            search: Connection,
         }
+        let search = match which {
+            Mine::Authored => "is:pr is:open author:@me sort:updated-desc",
+            Mine::ReviewRequested => "is:pr is:open review-requested:@me sort:updated-desc",
+        };
+        let mut variables = vec![("search", search)];
+        variables.extend(after.map(|a| ("after", a)));
         let data: Data = self
             .graphql(
-                r#"
-query($authored: String!, $requested: String!) {
-  authored: search(query: $authored, type: ISSUE, first: 100) { nodes { ...Pr } }
-  requested: search(query: $requested, type: ISSUE, first: 100) { nodes { ...Pr } }
-}"#,
-                &[
-                    ("authored", "is:pr is:open author:@me sort:updated-desc"),
-                    (
-                        "requested",
-                        "is:pr is:open review-requested:@me sort:updated-desc",
-                    ),
-                ],
+                &format!(
+                    r#"
+query($search: String!, $after: String) {{
+  search(query: $search, type: ISSUE, first: {PAGE_SIZE}, after: $after) {{
+    nodes {{ ...Pr }}
+    pageInfo {{ hasNextPage endCursor }}
+  }}
+}}"#
+                ),
+                &variables,
             )
             .await?;
-        Ok(Mine {
-            authored: data.authored.nodes,
-            review_requested: data.requested.nodes,
-        })
+        Ok(data.search.into())
     }
 
-    /// The open and the recently merged pull requests of a repo, most recently updated first.
+    /// A page of the open and merged pull requests of a repo, most recently updated first,
+    /// starting after the cursor `after`.
     #[tracing::instrument(name = "github: repo pull requests", skip_all)]
-    pub async fn list(&self, name_with_owner: &str) -> Result<Vec<PullRequest>> {
-        let (owner, name) = split_repo(name_with_owner)?;
-        // each is a network round trip, run them side by side
-        let (open, merged) = tokio::join!(
-            self.pull_requests(owner, name, "OPEN", OPEN_LIMIT),
-            self.pull_requests(owner, name, "MERGED", MERGED_LIMIT),
-        );
-        let mut prs = open?;
-        prs.extend(merged?);
-        // timestamps are all in the same ISO 8601 form, so they sort as text
-        prs.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-        Ok(prs)
-    }
-
-    /// The most recently updated pull requests of a repo in the given state, such as `OPEN`.
-    async fn pull_requests(
-        &self,
-        owner: &str,
-        name: &str,
-        state: &str,
-        limit: usize,
-    ) -> Result<Vec<PullRequest>> {
+    pub async fn list(&self, name_with_owner: &str, after: Option<&str>) -> Result<PrPage> {
         #[derive(Deserialize)]
         struct Data {
             repository: Repo,
@@ -551,48 +572,28 @@ query($authored: String!, $requested: String!) {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Repo {
-            pull_requests: Page,
+            pull_requests: Connection,
         }
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Page {
-            nodes: Vec<PullRequest>,
-            page_info: PageInfo,
-        }
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct PageInfo {
-            has_next_page: bool,
-            end_cursor: Option<String>,
-        }
-        let mut prs = Vec::new();
-        let mut after: Option<String> = None;
-        while prs.len() < limit {
-            let first = PAGE_SIZE.min(limit - prs.len());
-            let query = format!(
-                r#"
+        let (owner, name) = split_repo(name_with_owner)?;
+        let mut variables = vec![("owner", owner), ("name", name)];
+        variables.extend(after.map(|a| ("after", a)));
+        let data: Data = self
+            .graphql(
+                &format!(
+                    r#"
 query($owner: String!, $name: String!, $after: String) {{
   repository(owner: $owner, name: $name) {{
-    pullRequests(states: {state}, first: {first}, after: $after, orderBy: {{field: UPDATED_AT, direction: DESC}}) {{
+    pullRequests(states: [OPEN, MERGED], first: {PAGE_SIZE}, after: $after, orderBy: {{field: UPDATED_AT, direction: DESC}}) {{
       nodes {{ ...Pr }}
       pageInfo {{ hasNextPage endCursor }}
     }}
   }}
 }}"#
-            );
-            let mut variables = vec![("owner", owner), ("name", name)];
-            if let Some(after) = &after {
-                variables.push(("after", after));
-            }
-            let data: Data = self.graphql(&query, &variables).await?;
-            let page = data.repository.pull_requests;
-            prs.extend(page.nodes);
-            match page.page_info.end_cursor {
-                Some(cursor) if page.page_info.has_next_page => after = Some(cursor),
-                _ => break,
-            }
-        }
-        Ok(prs)
+                ),
+                &variables,
+            )
+            .await?;
+        Ok(data.repository.pull_requests.into())
     }
 
     /// A single pull request, with its description, CI checks and the tip of its base branch.

@@ -369,7 +369,8 @@ Pages:
 * `/` lists the user's open PRs on all of GitHub, those created by the user and those requesting the user's review, followed by the registered repos.
   * Repos registered to the same local clone are shown as one entry, named after the repo that is not a fork, as a clone often has remotes for both a repo and the user's fork of it.
     When that does not decide, the repo at the `origin` remote is used, then the first remote alphabetically.
-* `/repo/<owner>/<name>` lists a registered repo's open PRs and its 20 most recently merged PRs, most recently updated first, followed by its local branches.
+* `/repo/<owner>/<name>` lists a registered repo's 10 most recently updated open or merged PRs, followed by its local branches.
+* Lists of PRs only fetch the 10 PRs they show, most recently updated first. A "Show more" button below a list fetches the next 10 and appends them, until there are no more.
 * Every listed PR has a dot to its left showing its status, the first that applies of:
   merged (purple), draft (gray), CI failing on its head commit (red), approved (green), anything else (white with a black outline).
 * `/repo/<owner>/<name>/pr/<number>` reviews a PR, diffing the merge base of the PR and its base branch against the PR's head, the same diff GitHub shows.

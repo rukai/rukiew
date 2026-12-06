@@ -8,7 +8,7 @@ description = "Web GUI for rukiew, reviews the current branch in the browser"
 [dependencies]
 rukiew-core.workspace = true
 anyhow.workspace = true
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "query", "tokio"] }
 clap.workspace = true
 open = "5"
 # talks to the GitHub API directly, faster than going through `gh` for every query
