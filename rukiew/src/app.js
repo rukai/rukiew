@@ -24,7 +24,11 @@ document.addEventListener("click", (event) => {
 // so the position of a jump target is only an estimate until the files before it are laid out.
 // Keep scrolling to the target until it stops moving.
 function jumpTo(id) {
-  const target = document.getElementById(id);
+  let target = document.getElementById(id);
+  // a file whose units are all reviewed is only shown below the separator, see html.rs
+  if (target && target.closest("[hidden]")) {
+    target = document.getElementById(`${id}-r`) ?? target;
+  }
   if (!target) {
     return;
   }
@@ -60,5 +64,62 @@ document.addEventListener("click", (event) => {
   if (button) {
     button.previousElementSibling.querySelector(".more").hidden = false;
     button.remove();
+  }
+});
+
+// Marks a unit as reviewed, moving it below the `--- reviewed ---` separator, or back above it.
+// Every file is on the page twice, above and below the separator, see html.rs,
+// so a unit only moves to the other copy of its file. The server only stores the mark.
+const reviewedSection = document.getElementById("reviewed");
+
+function showFile(file) {
+  const units = file.querySelectorAll(".units > .unit").length;
+  // a file without units to mark is always shown above the separator
+  const below = file.parentElement === reviewedSection;
+  file.hidden = units === 0 && (below || Number(file.dataset.units) > 0);
+}
+
+function moveUnit(unit, reviewed) {
+  const from = unit.closest("section.file");
+  const parent = reviewed ? reviewedSection : document.getElementById("review");
+  const to = parent.querySelector(`:scope > section.file[data-file="${from.dataset.file}"]`);
+  const units = to.querySelector(".units");
+  const i = Number(unit.dataset.i);
+  const next = [...units.children].find((u) => Number(u.dataset.i) > i);
+  units.insertBefore(unit, next ?? null);
+  unit.querySelector("button.rv").textContent = reviewed ? "Reviewed ✓" : "Mark reviewed";
+  showFile(from);
+  showFile(to);
+  reviewedSection.hidden = !reviewedSection.querySelector(".unit");
+  for (const li of document.querySelectorAll(`#tree [data-key="${CSS.escape(unit.dataset.key)}"]`)) {
+    li.classList.toggle("reviewed", reviewed);
+  }
+}
+
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest("button.rv");
+  if (!button) {
+    return;
+  }
+  const unit = button.closest(".unit");
+  const reviewed = !reviewedSection.contains(unit);
+  moveUnit(unit, reviewed);
+  try {
+    const response = await fetch("/reviewed", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        target: document.getElementById("review").dataset.target,
+        key: unit.dataset.key,
+        hash: unit.dataset.hash,
+        reviewed,
+      }),
+    });
+    if (!response.ok) {
+      throw new Error(await response.text());
+    }
+  } catch (error) {
+    moveUnit(unit, !reviewed);
+    alert(`Failed to save the review mark: ${error.message}`);
   }
 });

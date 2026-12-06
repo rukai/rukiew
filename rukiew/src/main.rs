@@ -9,6 +9,7 @@ mod html;
 mod pages;
 mod state;
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -54,10 +55,22 @@ fn main() -> Result<()> {
     }
     highlight::init();
 
-    for request in server.incoming_requests() {
-        let reply = match request.method() {
+    for mut request in server.incoming_requests() {
+        let method = request.method().clone();
+        let reply = match method {
             Method::Get | Method::Head => pages::respond(request.url()),
-            Method::Post if same_origin(&request) => pages::respond_post(request.url()),
+            Method::Post if same_origin(&request) => {
+                // the bodies sent by rukiew's pages are small
+                let mut body = String::new();
+                match request.as_reader().take(1 << 20).read_to_string(&mut body) {
+                    Ok(_) => pages::respond_post(request.url(), &body),
+                    Err(e) => pages::Reply {
+                        status: 400,
+                        html: format!("failed to read the request: {e}"),
+                        location: None,
+                    },
+                }
+            }
             Method::Post => pages::Reply {
                 status: 403,
                 html: "requests from other websites are refused".to_owned(),
