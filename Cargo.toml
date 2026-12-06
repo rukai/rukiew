@@ -12,3 +12,4 @@ anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 libtest-mimic = "0.8"
 thiserror = "2"
+tracing = "0.1"

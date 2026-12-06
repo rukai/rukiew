@@ -180,7 +180,9 @@ impl IntoResponse for Reply {
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    tokio::task::spawn_blocking(work).await?
+    // so the work is traced as part of the request
+    let span = tracing::Span::current();
+    tokio::task::spawn_blocking(move || span.in_scope(work)).await?
 }
 
 /// The registered clone of a repo can no longer be used, such as when it was deleted.
@@ -450,6 +452,7 @@ impl Page {
     }
 }
 
+#[tracing::instrument(name = "page: pull request", skip_all)]
 async fn pull_request_page(repo: &RepoId, number: u64) -> Result<Page> {
     let state = state::load()?;
     // the clone is checked while waiting on GitHub
@@ -500,6 +503,7 @@ async fn load_revision(dir: &Path, rev: String) -> Result<rukiew_core::Revision>
     blocking(move || Ok(rukiew_core::git::load_revision(&dir, &rev)?)).await
 }
 
+#[tracing::instrument(name = "page: branch", skip_all)]
 async fn branch_page(repo: &RepoId, name: String) -> Result<Page> {
     let state = state::load()?;
     let Some(dir) = clone_of(&state, repo).await? else {
@@ -547,6 +551,7 @@ async fn branch_page(repo: &RepoId, name: String) -> Result<Page> {
 
 /// The local clone of a registered repo, `None` if the repo is not registered.
 /// Fails if the registered clone no longer has a remote pointing at the repo.
+#[tracing::instrument(name = "page: find clone", skip_all)]
 async fn clone_of(state: &state::State, repo: &RepoId) -> Result<Option<PathBuf>> {
     let Some((_, registered)) = state.repo(&repo.full()) else {
         return Ok(None);
@@ -576,6 +581,7 @@ async fn clone_of(state: &state::State, repo: &RepoId) -> Result<Option<PathBuf>
 /// The registrations to remove when unregistering `repo`: those of its clone that are broken.
 /// A clone often has a repo and the user's fork of it registered, and when the clone is deleted
 /// both are broken, while a removed remote only breaks its own repo.
+#[tracing::instrument(name = "page: broken registrations", skip_all)]
 async fn broken_registrations(state: &state::State, repo: &RepoId) -> Vec<String> {
     let Some((_, registered)) = state.repo(&repo.full()) else {
         return Vec::new();
@@ -602,6 +608,7 @@ Run this in the clone, then refresh this page:</p><pre class="command">rukiew --
     page
 }
 
+#[tracing::instrument(name = "page: home", skip_all)]
 async fn home_page() -> Result<Page> {
     let state = state::load()?;
     let state = &state;
@@ -746,6 +753,7 @@ fn any_pending(checks: &[github::Check]) -> bool {
 }
 
 /// The answer to the page's script polling for a pull request's latest commit and its CI checks.
+#[tracing::instrument(name = "page: checks update", skip_all)]
 async fn checks_update(UrlPath(params): UrlPath<Params>) -> Result<Reply, Reply> {
     let (repo, number) = params.pull_request()?;
     Ok(match github::checks(&repo.full(), number).await {
@@ -828,6 +836,7 @@ fn updated(pr: &github::PullRequest) -> String {
     )
 }
 
+#[tracing::instrument(name = "page: repo", skip_all)]
 async fn repo_page(repo: &RepoId) -> Result<Page> {
     let state = state::load()?;
     let Some(dir) = clone_of(&state, repo).await? else {
@@ -904,6 +913,7 @@ async fn repo_page(repo: &RepoId) -> Result<Page> {
     Ok(page)
 }
 
+#[tracing::instrument(name = "page: review", skip_all)]
 #[allow(clippy::too_many_arguments)]
 fn review_page(
     state: &state::State,

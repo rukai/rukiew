@@ -24,6 +24,7 @@ fn git(repo: &Path, args: &[&str]) -> Command {
 
 /// Run git and return its stdout.
 fn run(repo: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
+    let _span = tracing::info_span!("git", command = format!("git {}", args.join(" "))).entered();
     let output = git(repo, args).stdin(Stdio::null()).output()?;
     if !output.status.success() {
         return Err(GitError::Command {
@@ -41,6 +42,7 @@ fn run_line(repo: &Path, args: &[&str]) -> Result<String, GitError> {
 }
 
 /// The root directory of the repository containing `repo`.
+#[tracing::instrument(name = "git: toplevel", skip_all)]
 pub fn toplevel(repo: &Path) -> Result<PathBuf, GitError> {
     Ok(PathBuf::from(run_line(
         repo,
@@ -70,6 +72,7 @@ pub fn default_base(repo: &Path) -> Result<String, GitError> {
 
 /// The revision to diff `rev` against:
 /// the merge base of `rev` with `main`, or with `master` if there is no `main`.
+#[tracing::instrument(name = "git: default base", skip(repo))]
 pub fn default_base_of(repo: &Path, rev: &str) -> Result<String, GitError> {
     // fails with git's own error when `repo` is not a repository
     toplevel(repo)?;
@@ -102,6 +105,7 @@ pub struct Branch {
 }
 
 /// The local branches, most recently committed to first.
+#[tracing::instrument(name = "git: branches", skip_all)]
 pub fn branches(repo: &Path) -> Result<Vec<Branch>, GitError> {
     let out = run(
         repo,
@@ -129,6 +133,7 @@ pub fn branches(repo: &Path) -> Result<Vec<Branch>, GitError> {
 }
 
 /// Load every file tracked at `rev`, such as `HEAD`, a branch name or a commit hash.
+#[tracing::instrument(name = "git: load revision", skip(repo))]
 pub fn load_revision(repo: &Path, rev: &str) -> Result<Revision, GitError> {
     // resolve first so a bad revision gives a clear error
     let tree = run_line(repo, &["rev-parse", "--verify", &format!("{rev}^{{tree}}")])?;
@@ -160,6 +165,7 @@ pub fn load_revision(repo: &Path, rev: &str) -> Result<Revision, GitError> {
 }
 
 /// Read many blobs through a single `git cat-file --batch`, in order.
+#[tracing::instrument(name = "git: read blobs", skip_all)]
 fn read_blobs<'a>(
     repo: &Path,
     objects: impl Iterator<Item = &'a str>,
@@ -220,6 +226,7 @@ fn read_blobs<'a>(
 
 /// Load the working tree as it currently is on disk, including uncommitted changes.
 /// Untracked files are included unless they are ignored by git.
+#[tracing::instrument(name = "git: load working tree", skip_all)]
 pub fn load_working_tree(repo: &Path) -> Result<Revision, GitError> {
     let top = toplevel(repo)?;
     let listing = run(

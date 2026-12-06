@@ -14,6 +14,7 @@ use std::process::Stdio;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use tokio::process::Command;
+use tracing::Instrument;
 
 /// The fields of a pull request, as a GraphQL fragment named `Pr`.
 /// The CI state is that of the head commit, as GitHub shows it on the pull request.
@@ -322,12 +323,24 @@ pub struct Revisions {
 }
 
 async fn run(program: &str, dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>> {
+    // a GraphQL query is long, shown only up to its first line break
+    let shown: Vec<&str> = args
+        .iter()
+        .map(|a| a.split_once('\n').map_or(*a, |(first, _)| first))
+        .collect();
+    let shown = shown.join(" ");
     let mut command = Command::new(program);
     command.args(args).stdin(Stdio::null());
     if let Some(dir) = dir {
         command.current_dir(dir);
     }
-    let output = match command.output().await {
+    // span names are fixed at compile time, the program is the name so gh and git calls stand apart
+    let command_line = format!("{program} {shown}");
+    let span = match program {
+        "gh" => tracing::info_span!("gh", command = command_line),
+        _ => tracing::info_span!("git", command = command_line),
+    };
+    let output = match command.output().instrument(span).await {
         Ok(output) => output,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && program == "gh" => {
             bail!(
@@ -337,14 +350,8 @@ async fn run(program: &str, dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>
         Err(e) => return Err(e).with_context(|| format!("failed to run {program}")),
     };
     if !output.status.success() {
-        // a GraphQL query is long, shown only up to its first line break
-        let shown: Vec<&str> = args
-            .iter()
-            .map(|a| a.split_once('\n').map_or(*a, |(first, _)| first))
-            .collect();
         bail!(
-            "`{program} {}` failed: {}",
-            shown.join(" "),
+            "`{program} {shown}` failed: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         );
     }
@@ -395,6 +402,7 @@ fn split_repo(name_with_owner: &str) -> Result<(&str, &str)> {
 }
 
 /// The open pull requests on all of GitHub created by the user, and those requesting the user's review.
+#[tracing::instrument(name = "github: my pull requests", skip_all)]
 pub async fn mine() -> Result<Mine> {
     #[derive(Deserialize)]
     struct Data {
@@ -423,6 +431,7 @@ query($authored: String!, $requested: String!) {
 }
 
 /// The open and the recently merged pull requests of a repo, most recently updated first.
+#[tracing::instrument(name = "github: repo pull requests", skip_all)]
 pub async fn list(name_with_owner: &str) -> Result<Vec<PullRequest>> {
     let (owner, name) = split_repo(name_with_owner)?;
     // each is a network round trip, run them side by side
@@ -496,6 +505,7 @@ query($owner: String!, $name: String!, $after: String) {{
 }
 
 /// A single pull request, with its description, CI checks and the tip of its base branch.
+#[tracing::instrument(name = "github: pull request", skip_all)]
 pub async fn view(name_with_owner: &str, number: u64) -> Result<PullRequest> {
     #[derive(Deserialize)]
     struct Data {
@@ -539,6 +549,7 @@ impl Head {
 }
 
 /// The latest commit of a pull request and its CI checks, cheaper to fetch than [`view`].
+#[tracing::instrument(name = "github: checks", skip_all)]
 pub async fn checks(name_with_owner: &str, number: u64) -> Result<Head> {
     #[derive(Deserialize)]
     struct Data {
@@ -566,6 +577,7 @@ query($owner: String!, $name: String!) {{
 /// Act on a pull request, leaving `feedback` as the review's body or as a comment.
 /// Requesting changes and commenting need feedback, the rest do not.
 /// `head` is the commit the user reviewed: merging is refused when newer commits were pushed since.
+#[tracing::instrument(name = "github: act", skip_all)]
 pub async fn act(
     name_with_owner: &str,
     number: u64,
@@ -614,6 +626,7 @@ pub async fn act(
 }
 
 /// The `gh pr merge` flag for the merge method GitHub offers the user first on the repo.
+#[tracing::instrument(name = "github: merge method", skip_all)]
 async fn merge_method(name_with_owner: &str) -> Result<&'static str> {
     #[derive(Deserialize)]
     struct Data {
@@ -641,6 +654,7 @@ query($owner: String!, $name: String!) {
 }
 
 /// Whether a repo is a fork of another repo on GitHub.
+#[tracing::instrument(name = "github: is fork", skip_all)]
 pub async fn is_fork(name_with_owner: &str) -> Result<bool> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -653,6 +667,7 @@ pub async fn is_fork(name_with_owner: &str) -> Result<bool> {
 
 /// Make the commits of a pull request, as given by [`view`], available in the local clone at `dir`,
 /// fetching them if needed.
+#[tracing::instrument(name = "github: pull request revisions", skip_all)]
 pub async fn revisions(dir: &Path, name_with_owner: &str, pr: &PullRequest) -> Result<Revisions> {
     let base_tip = pr.base_tip.as_deref().with_context(|| {
         format!(
@@ -707,6 +722,7 @@ async fn has_commit(dir: &Path, oid: &str) -> bool {
 }
 
 /// Each git remote of the clone at `dir` that points at a GitHub repo, as (remote, `owner/name`).
+#[tracing::instrument(name = "git: remotes", skip_all)]
 pub async fn remotes(dir: &Path) -> Result<Vec<(String, String)>> {
     let listing = git_line(dir, &["remote", "-v"]).await?;
     let mut out: Vec<(String, String)> = Vec::new();
@@ -725,6 +741,7 @@ pub async fn remotes(dir: &Path) -> Result<Vec<(String, String)>> {
 }
 
 /// The git remote of the clone at `dir` that points at a GitHub repo.
+#[tracing::instrument(name = "git: remote for repo", skip_all)]
 pub async fn remote_for(dir: &Path, name_with_owner: &str) -> Result<String> {
     remotes(dir)
         .await?
