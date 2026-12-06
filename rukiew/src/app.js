@@ -53,3 +53,12 @@ document.getElementById("tree").addEventListener("click", (event) => {
 if (location.hash) {
   jumpTo(location.hash.slice(1));
 }
+
+// Shows the rest of a list cut short by `list` in pages.rs.
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("button.show-more");
+  if (button) {
+    button.previousElementSibling.querySelector(".more").hidden = false;
+    button.remove();
+  }
+});

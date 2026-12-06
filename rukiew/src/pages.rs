@@ -431,6 +431,7 @@ fn home(state: &state::State) -> Page {
             r#"<p class="empty">No repos are registered yet. Run <code>rukiew --register</code> in a local clone of a GitHub repo.</p>"#,
         );
     }
+    let mut items = Vec::new();
     for clone in state.clones() {
         let Some(repo) = clone
             .primary
@@ -439,26 +440,30 @@ fn home(state: &state::State) -> Page {
         else {
             continue;
         };
-        write!(
-            main,
+        items.push(format!(
             r#"<a class="pr" href="{}"><div>{}</div><div class="note">{}</div></a>"#,
             repo.href(),
             escape(clone.primary),
             escape(&clone.path.display().to_string()),
-        )
-        .unwrap();
+        ));
     }
+    list(&mut main, &items, Some(HOME_LIMIT));
     main.push_str("</section>");
     page.main = main;
     page
 }
 
-/// A list of pull requests found by searching all of GitHub.
+/// How many entries of each list on the home page are shown before the user asks for more.
+/// There can be many PRs, most of them old, and many registered repos.
+const HOME_LIMIT: usize = 10;
+
+/// A list of pull requests found by searching all of GitHub, most recently updated first.
 fn pr_section(out: &mut String, title: &str, prs: &[github::PullRequest], state: &state::State) {
     write!(out, r#"<section class="prs"><h2>{title}</h2>"#).unwrap();
     if prs.is_empty() {
         out.push_str(r#"<p class="empty">None.</p>"#);
     }
+    let mut items = Vec::new();
     for pr in prs {
         let Some(full) = pr.repository.as_ref().map(|r| &r.name_with_owner) else {
             continue;
@@ -472,25 +477,52 @@ fn pr_section(out: &mut String, title: &str, prs: &[github::PullRequest], state:
             " · not registered"
         };
         let details = format!("{} · {}{registered}", escape(&pr.author.login), updated(pr));
-        pr_link(out, &repo, pr, &escape(full), &details);
+        items.push(pr_link(&repo, pr, &escape(full), &details));
     }
+    list(out, &items, Some(HOME_LIMIT));
     out.push_str("</section>");
 }
 
-fn pr_link(out: &mut String, repo: &RepoId, pr: &github::PullRequest, prefix: &str, details: &str) {
+/// A bordered list of links. Past `limit`, the rest are hidden behind a button that shows them.
+fn list(out: &mut String, items: &[String], limit: Option<usize>) {
+    if items.is_empty() {
+        return;
+    }
+    let limit = limit.unwrap_or(usize::MAX);
+    out.push_str(r#"<div class="list">"#);
+    for (i, item) in items.iter().enumerate() {
+        if i == limit {
+            // hidden until shown by the button, see app.js
+            out.push_str(r#"<div class="more" hidden>"#);
+        }
+        out.push_str(item);
+    }
+    if items.len() > limit {
+        out.push_str("</div>");
+    }
+    out.push_str("</div>");
+    if items.len() > limit {
+        write!(
+            out,
+            r#"<button class="show-more">Show {} more</button>"#,
+            items.len() - limit
+        )
+        .unwrap();
+    }
+}
+
+fn pr_link(repo: &RepoId, pr: &github::PullRequest, prefix: &str, details: &str) -> String {
     let draft = if pr.is_draft {
         r#" <span class="draft">draft</span>"#
     } else {
         ""
     };
-    write!(
-        out,
+    format!(
         r#"<a class="pr" href="{}/pr/{number}"><div><span class="num">{prefix}#{number}</span> {title}{draft}</div><div class="note">{details}</div></a>"#,
         repo.href(),
         number = pr.number,
         title = escape(&pr.title),
     )
-    .unwrap();
 }
 
 /// When a pull request was last updated, `2024-05-01T12:00:00Z` shown as `updated 2024-05-01`.
@@ -515,16 +547,20 @@ fn repo_page(repo: &RepoId, dir: &Path) -> Result<Page> {
     match github::list(&repo.full()) {
         Ok(prs) if prs.is_empty() => main.push_str(r#"<p class="empty">None open.</p>"#),
         Ok(prs) => {
-            for pr in &prs {
-                let details = format!(
-                    "{} · {} → {} · {}",
-                    escape(&pr.author.login),
-                    escape(&pr.head_ref_name),
-                    escape(&pr.base_ref_name),
-                    updated(pr),
-                );
-                pr_link(&mut main, repo, pr, "", &details);
-            }
+            let items: Vec<String> = prs
+                .iter()
+                .map(|pr| {
+                    let details = format!(
+                        "{} · {} → {} · {}",
+                        escape(&pr.author.login),
+                        escape(&pr.head_ref_name),
+                        escape(&pr.base_ref_name),
+                        updated(pr),
+                    );
+                    pr_link(repo, pr, "", &details)
+                })
+                .collect();
+            list(&mut main, &items, None);
         }
         // the local branches are still useful when GitHub can not be reached
         Err(e) => write!(
@@ -541,23 +577,23 @@ fn repo_page(repo: &RepoId, dir: &Path) -> Result<Page> {
     if branches.is_empty() {
         main.push_str(r#"<p class="empty">No local branches.</p>"#);
     }
+    let mut items = Vec::new();
     for branch in &branches {
         let checked_out = if branch.checked_out {
             r#" <span class="draft">checked out</span>"#
         } else {
             ""
         };
-        write!(
-            main,
+        items.push(format!(
             r#"<a class="pr" href="{}/branch/{}"><div>{}{checked_out}</div><div class="note">{} · {}</div></a>"#,
             repo.href(),
             percent_encode(&branch.name),
             escape(&branch.name),
             escape(&branch.date),
             escape(&branch.subject),
-        )
-        .unwrap();
+        ));
     }
+    list(&mut main, &items, None);
     main.push_str("</section>");
     page.main = main;
     Ok(page)

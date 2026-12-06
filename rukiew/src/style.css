@@ -263,26 +263,40 @@ section.prs > h2 {
   font-size: 16px;
 }
 
+.list {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
 a.pr {
   display: block;
   padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-top-width: 0;
   color: inherit;
   text-decoration: none;
 }
 
-section.prs > h2 + a.pr {
-  border-top-width: 1px;
-  border-radius: 6px 6px 0 0;
+/* every row after the first, including the first of the hidden rows */
+.list a.pr ~ a.pr,
+.list a.pr ~ .more,
+.more a.pr ~ a.pr {
+  border-top: 1px solid var(--border);
 }
 
-a.pr:last-child {
-  border-radius: 0 0 6px 6px;
-}
-
-section.prs > h2 + a.pr:last-child {
+button.show-more {
+  margin-top: 8px;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
   border-radius: 6px;
+  background: var(--pane);
+  color: var(--link);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+button.show-more:hover {
+  background: #e7ecf0;
 }
 
 a.pr:hover {
