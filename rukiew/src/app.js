@@ -96,22 +96,18 @@ function moveUnit(unit, reviewed) {
   }
 }
 
-document.addEventListener("click", async (event) => {
-  const button = event.target.closest("button.rv");
-  if (!button) {
-    return;
+// Moves the units at once, then saves their marks, moving them back if that fails.
+async function markUnits(units, reviewed) {
+  for (const unit of units) {
+    moveUnit(unit, reviewed);
   }
-  const unit = button.closest(".unit");
-  const reviewed = !reviewedSection.contains(unit);
-  moveUnit(unit, reviewed);
   try {
     const response = await fetch("/reviewed", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         target: document.getElementById("review").dataset.target,
-        key: unit.dataset.key,
-        hash: unit.dataset.hash,
+        units: units.map((unit) => ({ key: unit.dataset.key, hash: unit.dataset.hash })),
         reviewed,
       }),
     });
@@ -119,8 +115,30 @@ document.addEventListener("click", async (event) => {
       throw new Error(await response.text());
     }
   } catch (error) {
-    moveUnit(unit, !reviewed);
+    for (const unit of units) {
+      moveUnit(unit, !reviewed);
+    }
     alert(`Failed to save the review mark: ${error.message}`);
+  }
+}
+
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("button.rv");
+  if (button) {
+    const unit = button.closest(".unit");
+    markUnits([unit], !reviewedSection.contains(unit));
+  }
+});
+
+// Marks every unit of a file still above the separator, from the button in the file's heading.
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("button.rv-file");
+  if (button) {
+    const file = button.closest("section.file");
+    const units = [...file.querySelectorAll(".units > .unit")];
+    if (units.length > 0) {
+      markUnits(units, true);
+    }
   }
 });
 

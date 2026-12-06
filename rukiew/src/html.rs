@@ -120,6 +120,12 @@ impl FileParts {
             ""
         };
         let suffix = if reviewed { "-r" } else { "" };
+        // marks every unit of the file above the separator, see app.js
+        let mark_file = if !reviewed && markable > 0 {
+            r#"<button class="rv-file">Mark file reviewed</button>"#
+        } else {
+            ""
+        };
         let mut inner = format!(r#"{}<div class="units">{units}</div>"#, self.header);
         if !reviewed {
             inner.push_str(&self.trailing);
@@ -131,7 +137,7 @@ impl FileParts {
             );
         }
         format!(
-            r#"<section class="file" id="{id}{suffix}" data-file="{index}" data-units="{markable}"{hidden}><h2 class="{change}">{path}</h2><div class="code"><div class="lines">{inner}</div></div></section>"#,
+            r#"<section class="file" id="{id}{suffix}" data-file="{index}" data-units="{markable}"{hidden}><h2 class="{change}">{path}{mark_file}</h2><div class="code"><div class="lines">{inner}</div></div></section>"#,
             id = self.id,
             index = self.index,
             change = self.change,
