@@ -5,12 +5,15 @@
 //! Every command names its repo explicitly as `owner/name`, so none depend on the current directory.
 //! The commits of a pull request are fetched into the registered local clone with `git` when they
 //! are not already there. No local refs are created and the working tree is never touched.
+//!
+//! Commands run as async child processes, so a page can wait on several of them at once.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
+use tokio::process::Command;
 
 /// The fields of a pull request, as a GraphQL fragment named `Pr`.
 /// The CI state is that of the head commit, as GitHub shows it on the pull request.
@@ -66,6 +69,9 @@ pub struct PullRequest {
     /// The description, rendered and sanitized by GitHub. Only provided by [`view`].
     #[serde(rename = "bodyHTML", default)]
     pub body_html: String,
+    /// The current tip of the base branch, `None` if it was deleted. Only provided by [`view`].
+    #[serde(rename = "baseRef", default, deserialize_with = "ref_target")]
+    base_tip: Option<String>,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -254,6 +260,20 @@ fn head_rollup<'de, D: serde::Deserializer<'de>, R: Deserialize<'de>>(
         .and_then(|c| c.commit.status_check_rollup))
 }
 
+/// The commit a ref points at.
+fn ref_target<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    #[derive(Deserialize)]
+    struct Ref {
+        target: Target,
+    }
+    #[derive(Deserialize)]
+    struct Target {
+        oid: String,
+    }
+    let r: Option<Ref> = Option::deserialize(d)?;
+    Ok(r.map(|r| r.target.oid))
+}
+
 fn ci_failing<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     #[derive(Deserialize)]
     struct Rollup {
@@ -301,13 +321,13 @@ pub struct Revisions {
     pub head: String,
 }
 
-fn run(program: &str, dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>> {
+async fn run(program: &str, dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>> {
     let mut command = Command::new(program);
     command.args(args).stdin(Stdio::null());
     if let Some(dir) = dir {
         command.current_dir(dir);
     }
-    let output = match command.output() {
+    let output = match command.output().await {
         Ok(output) => output,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && program == "gh" => {
             bail!(
@@ -331,19 +351,22 @@ fn run(program: &str, dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
-fn gh_json<T: for<'de> Deserialize<'de>>(args: &[&str]) -> Result<T> {
-    let out = run("gh", None, args)?;
+async fn gh_json<T: for<'de> Deserialize<'de>>(args: &[&str]) -> Result<T> {
+    let out = run("gh", None, args).await?;
     serde_json::from_slice(&out).context("failed to read the output of gh")
 }
 
-fn git_line(dir: &Path, args: &[&str]) -> Result<String> {
-    Ok(String::from_utf8_lossy(&run("git", Some(dir), args)?)
+async fn git_line(dir: &Path, args: &[&str]) -> Result<String> {
+    Ok(String::from_utf8_lossy(&run("git", Some(dir), args).await?)
         .trim()
         .to_owned())
 }
 
 /// Run a GraphQL query, returning its `data`. The query can use the [`PR_FIELDS`] fragment.
-fn graphql<T: for<'de> Deserialize<'de>>(query: &str, variables: &[(&str, &str)]) -> Result<T> {
+async fn graphql<T: for<'de> Deserialize<'de>>(
+    query: &str,
+    variables: &[(&str, &str)],
+) -> Result<T> {
     #[derive(Deserialize)]
     struct Response<T> {
         data: T,
@@ -361,7 +384,7 @@ fn graphql<T: for<'de> Deserialize<'de>>(query: &str, variables: &[(&str, &str)]
         // -f, unlike -F, never turns a value into a number or boolean
         args.extend(["-f", variable]);
     }
-    let response: Response<T> = gh_json(&args)?;
+    let response: Response<T> = gh_json(&args).await?;
     Ok(response.data)
 }
 
@@ -372,7 +395,7 @@ fn split_repo(name_with_owner: &str) -> Result<(&str, &str)> {
 }
 
 /// The open pull requests on all of GitHub created by the user, and those requesting the user's review.
-pub fn mine() -> Result<Mine> {
+pub async fn mine() -> Result<Mine> {
     #[derive(Deserialize)]
     struct Data {
         authored: Nodes<PullRequest>,
@@ -391,7 +414,8 @@ query($authored: String!, $requested: String!) {
                 "is:pr is:open review-requested:@me sort:updated-desc",
             ),
         ],
-    )?;
+    )
+    .await?;
     Ok(Mine {
         authored: data.authored.nodes,
         review_requested: data.requested.nodes,
@@ -399,14 +423,13 @@ query($authored: String!, $requested: String!) {
 }
 
 /// The open and the recently merged pull requests of a repo, most recently updated first.
-pub fn list(name_with_owner: &str) -> Result<Vec<PullRequest>> {
+pub async fn list(name_with_owner: &str) -> Result<Vec<PullRequest>> {
     let (owner, name) = split_repo(name_with_owner)?;
     // each is a network round trip, run them side by side
-    let (open, merged) = std::thread::scope(|s| {
-        let merged = s.spawn(|| pull_requests(owner, name, "MERGED", MERGED_LIMIT));
-        let open = pull_requests(owner, name, "OPEN", OPEN_LIMIT);
-        (open, merged.join().unwrap())
-    });
+    let (open, merged) = tokio::join!(
+        pull_requests(owner, name, "OPEN", OPEN_LIMIT),
+        pull_requests(owner, name, "MERGED", MERGED_LIMIT),
+    );
     let mut prs = open?;
     prs.extend(merged?);
     // timestamps are all in the same ISO 8601 form, so they sort as text
@@ -415,7 +438,12 @@ pub fn list(name_with_owner: &str) -> Result<Vec<PullRequest>> {
 }
 
 /// The most recently updated pull requests of a repo in the given state, such as `OPEN`.
-fn pull_requests(owner: &str, name: &str, state: &str, limit: usize) -> Result<Vec<PullRequest>> {
+async fn pull_requests(
+    owner: &str,
+    name: &str,
+    state: &str,
+    limit: usize,
+) -> Result<Vec<PullRequest>> {
     #[derive(Deserialize)]
     struct Data {
         repository: Repo,
@@ -456,7 +484,7 @@ query($owner: String!, $name: String!, $after: String) {{
         if let Some(after) = &after {
             variables.push(("after", after));
         }
-        let data: Data = graphql(&query, &variables)?;
+        let data: Data = graphql(&query, &variables).await?;
         let page = data.repository.pull_requests;
         prs.extend(page.nodes);
         match page.page_info.end_cursor {
@@ -467,8 +495,8 @@ query($owner: String!, $name: String!, $after: String) {{
     Ok(prs)
 }
 
-/// A single pull request, with its description.
-pub fn view(name_with_owner: &str, number: u64) -> Result<PullRequest> {
+/// A single pull request, with its description, CI checks and the tip of its base branch.
+pub async fn view(name_with_owner: &str, number: u64) -> Result<PullRequest> {
     #[derive(Deserialize)]
     struct Data {
         repository: Repo,
@@ -483,11 +511,14 @@ pub fn view(name_with_owner: &str, number: u64) -> Result<PullRequest> {
         &format!(
             r#"
 query($owner: String!, $name: String!) {{
-  repository(owner: $owner, name: $name) {{ pullRequest(number: {number}) {{ ...Pr bodyHTML {CHECK_FIELDS} }} }}
+  repository(owner: $owner, name: $name) {{ pullRequest(number: {number}) {{
+    ...Pr bodyHTML baseRef {{ target {{ oid }} }} {CHECK_FIELDS}
+  }} }}
 }}"#
         ),
         &[("owner", owner), ("name", name)],
-    )?;
+    )
+    .await?;
     Ok(data.repository.pull_request)
 }
 
@@ -508,7 +539,7 @@ impl Head {
 }
 
 /// The latest commit of a pull request and its CI checks, cheaper to fetch than [`view`].
-pub fn checks(name_with_owner: &str, number: u64) -> Result<Head> {
+pub async fn checks(name_with_owner: &str, number: u64) -> Result<Head> {
     #[derive(Deserialize)]
     struct Data {
         repository: Repo,
@@ -527,14 +558,15 @@ query($owner: String!, $name: String!) {{
 }}"#
         ),
         &[("owner", owner), ("name", name)],
-    )?;
+    )
+    .await?;
     Ok(data.repository.pull_request)
 }
 
 /// Act on a pull request, leaving `feedback` as the review's body or as a comment.
 /// Requesting changes and commenting need feedback, the rest do not.
 /// `head` is the commit the user reviewed: merging is refused when newer commits were pushed since.
-pub fn act(
+pub async fn act(
     name_with_owner: &str,
     number: u64,
     action: Action,
@@ -546,10 +578,10 @@ pub fn act(
         bail!("write some feedback first");
     }
     let number = number.to_string();
-    let gh = |command: &str, extra: &[&str]| -> Result<()> {
+    let gh = async |command: &str, extra: &[&str]| -> Result<()> {
         let mut args = vec!["pr", command, &number, "--repo", name_with_owner];
         args.extend(extra);
-        run("gh", None, &args).map(drop)
+        run("gh", None, &args).await.map(drop)
     };
     // `--flag=` so feedback starting with `-` is not taken for a flag
     let body = format!("--body={feedback}");
@@ -562,17 +594,19 @@ pub fn act(
             } else {
                 &[&comment]
             };
-            gh("close", comment)
+            gh("close", comment).await
         }
-        Action::RequestChanges => gh("review", &[&["--request-changes"], body].concat()),
-        Action::Comment => gh("review", &[&["--comment"], body].concat()),
-        Action::Approve => gh("review", &[&["--approve"], body].concat()),
+        Action::RequestChanges => gh("review", &[&["--request-changes"], body].concat()).await,
+        Action::Comment => gh("review", &[&["--comment"], body].concat()).await,
+        Action::Approve => gh("review", &[&["--approve"], body].concat()).await,
         Action::Merge => {
-            let method = merge_method(name_with_owner)?;
-            gh("merge", &[method, "--match-head-commit", head])?;
+            let method = merge_method(name_with_owner).await?;
+            gh("merge", &[method, "--match-head-commit", head]).await?;
             // after merging, so a failed merge leaves no comment behind
             if !feedback.is_empty() {
-                gh("comment", body).context("merged, but failed to leave the feedback")?;
+                gh("comment", body)
+                    .await
+                    .context("merged, but failed to leave the feedback")?;
             }
             Ok(())
         }
@@ -580,7 +614,7 @@ pub fn act(
 }
 
 /// The `gh pr merge` flag for the merge method GitHub offers the user first on the repo.
-fn merge_method(name_with_owner: &str) -> Result<&'static str> {
+async fn merge_method(name_with_owner: &str) -> Result<&'static str> {
     #[derive(Deserialize)]
     struct Data {
         repository: Repo,
@@ -597,7 +631,8 @@ query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) { viewerDefaultMergeMethod }
 }"#,
         &[("owner", owner), ("name", name)],
-    )?;
+    )
+    .await?;
     Ok(match data.repository.viewer_default_merge_method.as_str() {
         "SQUASH" => "--squash",
         "REBASE" => "--rebase",
@@ -606,37 +641,32 @@ query($owner: String!, $name: String!) {
 }
 
 /// Whether a repo is a fork of another repo on GitHub.
-pub fn is_fork(name_with_owner: &str) -> Result<bool> {
+pub async fn is_fork(name_with_owner: &str) -> Result<bool> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Repo {
         is_fork: bool,
     }
-    let repo: Repo = gh_json(&["repo", "view", name_with_owner, "--json", "isFork"])?;
+    let repo: Repo = gh_json(&["repo", "view", name_with_owner, "--json", "isFork"]).await?;
     Ok(repo.is_fork)
 }
 
-/// Make the commits of a pull request available in the local clone at `dir`, fetching them if needed.
-pub fn revisions(dir: &Path, name_with_owner: &str, pr: &PullRequest) -> Result<Revisions> {
-    let remote = remote_for(dir, name_with_owner)?;
-    let base_ref = format!("refs/heads/{}", pr.base_ref_name);
-    let head_ref = format!("refs/pull/{}/head", pr.number);
+/// Make the commits of a pull request, as given by [`view`], available in the local clone at `dir`,
+/// fetching them if needed.
+pub async fn revisions(dir: &Path, name_with_owner: &str, pr: &PullRequest) -> Result<Revisions> {
+    let base_tip = pr.base_tip.as_deref().with_context(|| {
+        format!(
+            "the base branch {} was not found on GitHub",
+            pr.base_ref_name
+        )
+    })?;
+    let head = pr.head_ref_oid.as_str();
 
-    // the current tip of the base branch, gh does not provide it
-    let listing = git_line(dir, &["ls-remote", &remote, &base_ref])?;
-    let base_tip = listing
-        .lines()
-        .find_map(|l| l.split_once('\t').filter(|(_, r)| *r == base_ref))
-        .map(|(oid, _)| oid.to_owned())
-        .with_context(|| {
-            format!(
-                "the base branch {} was not found on GitHub",
-                pr.base_ref_name
-            )
-        })?;
-    let head = pr.head_ref_oid.clone();
-
-    if !has_commit(dir, &base_tip) || !has_commit(dir, &head) {
+    let (has_base, has_head) = tokio::join!(has_commit(dir, base_tip), has_commit(dir, head));
+    if !has_base || !has_head {
+        let remote = remote_for(dir, name_with_owner).await?;
+        let base_ref = format!("refs/heads/{}", pr.base_ref_name);
+        let head_ref = format!("refs/pull/{}/head", pr.number);
         // into FETCH_HEAD only, so no local refs are created
         run(
             "git",
@@ -649,18 +679,22 @@ pub fn revisions(dir: &Path, name_with_owner: &str, pr: &PullRequest) -> Result<
                 &head_ref,
                 &base_ref,
             ],
-        )?;
-        for oid in [&base_tip, &head] {
-            if !has_commit(dir, oid) {
+        )
+        .await?;
+        for oid in [base_tip, head] {
+            if !has_commit(dir, oid).await {
                 bail!("commit {oid} is not available after fetching from {remote}");
             }
         }
     }
-    let base = git_line(dir, &["merge-base", &base_tip, &head])?;
-    Ok(Revisions { base, head })
+    let base = git_line(dir, &["merge-base", base_tip, head]).await?;
+    Ok(Revisions {
+        base,
+        head: head.to_owned(),
+    })
 }
 
-fn has_commit(dir: &Path, oid: &str) -> bool {
+async fn has_commit(dir: &Path, oid: &str) -> bool {
     Command::new("git")
         .args(["cat-file", "-e", &format!("{oid}^{{commit}}")])
         .current_dir(dir)
@@ -668,12 +702,13 @@ fn has_commit(dir: &Path, oid: &str) -> bool {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
+        .await
         .is_ok_and(|s| s.success())
 }
 
 /// Each git remote of the clone at `dir` that points at a GitHub repo, as (remote, `owner/name`).
-pub fn remotes(dir: &Path) -> Result<Vec<(String, String)>> {
-    let listing = git_line(dir, &["remote", "-v"])?;
+pub async fn remotes(dir: &Path) -> Result<Vec<(String, String)>> {
+    let listing = git_line(dir, &["remote", "-v"]).await?;
     let mut out: Vec<(String, String)> = Vec::new();
     for line in listing.lines() {
         let mut parts = line.split_whitespace();
@@ -690,8 +725,9 @@ pub fn remotes(dir: &Path) -> Result<Vec<(String, String)>> {
 }
 
 /// The git remote of the clone at `dir` that points at a GitHub repo.
-pub fn remote_for(dir: &Path, name_with_owner: &str) -> Result<String> {
-    remotes(dir)?
+pub async fn remote_for(dir: &Path, name_with_owner: &str) -> Result<String> {
+    remotes(dir)
+        .await?
         .into_iter()
         .find(|(_, repo)| repo.eq_ignore_ascii_case(name_with_owner))
         .map(|(name, _)| name)
