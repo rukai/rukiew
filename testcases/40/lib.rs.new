@@ -1,0 +1,10 @@
+//! Does a thing.
+//!
+//! Some more details.
+//! * an extra detail
+//!
+//! Another paragraph.
+
+use std::fmt;
+
+fn foo() {}

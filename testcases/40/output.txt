@@ -1,0 +1,16 @@
+>>> current bad behaviour: the whole block is shown as removed and added
+===lib.rs
+ mod example {
+-    //! Does a thing.
+-    //!
+-    //! Some more details.
+
++    //! Does a thing.
++    //!
++    //! Some more details.
++    //! * an extra detail
++    //!
++    //! Another paragraph.
+
+     …
+ }
