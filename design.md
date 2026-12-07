@@ -16,6 +16,9 @@
     * performance is important here and smooth scrolling is expected.
     * real estate is precious, keep this area fairly tight
     * each file is headed by its file path
+      followed by the number of lines it adds and removes, as `+12 -3`, also shown after the file in the left pane.
+      These count the lines of a plain line diff of the whole file, as `git diff --numstat` does, not the rows shown.
+  * a review's heading in the left pane shows how many files changed and the total lines they add and remove.
   * module item display
     * Basic look of syntax should be like github - syntax highlighting + background color indicates added/removed
     * no line numbers, it would get in the way of the structural diffing

@@ -23,6 +23,22 @@ pub struct FileDiff {
     pub path: String,
     pub change: FileChange,
     pub content: FileContent,
+    /// The lines the file's plain line diff adds and removes, whatever is shown of it.
+    pub lines: LineCounts,
+}
+
+/// How many lines a plain line diff of a file adds and removes, as `git diff --numstat` counts them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LineCounts {
+    pub added: usize,
+    pub removed: usize,
+}
+
+impl std::ops::AddAssign for LineCounts {
+    fn add_assign(&mut self, other: LineCounts) {
+        self.added += other.added;
+        self.removed += other.removed;
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

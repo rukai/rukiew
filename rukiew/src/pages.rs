@@ -1177,7 +1177,14 @@ fn review_page(
     let rendered = html::render(&review, &reviewed);
     let mut page = Page::new(&title, Some(repo));
     page.target = Some(target);
-    page.heading = heading;
+    let files = match review.files.len() {
+        1 => "1 file".to_owned(),
+        n => format!("{n} files"),
+    };
+    page.heading = format!(
+        r#"{heading}<div class="note">{files} changed {}</div>"#,
+        html::line_counts(rendered.lines)
+    );
     page.tree = rendered.tree;
     page.css = rendered.css;
     page.main = if review.files.is_empty() {

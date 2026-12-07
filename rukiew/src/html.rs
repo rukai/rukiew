@@ -30,6 +30,8 @@ pub struct Page {
     pub main: String,
     /// CSS for the syntax highlighting classes used in `main`.
     pub css: String,
+    /// The lines added and removed by every file of the review.
+    pub lines: LineCounts,
 }
 
 /// Render a review. `reviewed` maps the key of each unit marked as reviewed to the hash it had
@@ -67,6 +69,10 @@ pub fn render(review: &Review, reviewed: &BTreeMap<String, String>) -> Page {
     let mut below = String::new();
     let mut tree = String::new();
     let mut any_reviewed = false;
+    let mut lines = LineCounts::default();
+    for file in &review.files {
+        lines += file.lines;
+    }
     for (parts, file_tree) in files {
         any_reviewed |= parts.units.iter().any(|u| u.reviewed);
         main.push_str(&parts.html(false));
@@ -84,7 +90,16 @@ pub fn render(review: &Review, reviewed: &BTreeMap<String, String>) -> Page {
         main,
         // after every file is highlighted, so every class they use is defined
         css: highlight::css(),
+        lines,
     }
+}
+
+/// The lines added and removed, as `+12 -3` in green and red.
+pub fn line_counts(lines: LineCounts) -> String {
+    format!(
+        r#"<span class="lines"><span class="add">+{}</span> <span class="del">-{}</span></span>"#,
+        lines.added, lines.removed
+    )
 }
 
 /// A part of the review that is marked as reviewed as a whole:
@@ -107,6 +122,8 @@ struct FileParts {
     change: &'static str,
     /// The escaped path.
     path: String,
+    /// The lines the file adds and removes, see [`line_counts`].
+    lines: String,
     /// The id of a Rust file's `mod` block.
     module_id: Option<String>,
     /// Above the units: the `mod` line, or the error of a file that failed to parse.
@@ -157,11 +174,12 @@ impl FileParts {
             );
         }
         format!(
-            r#"<section class="file" id="{id}{suffix}" data-file="{index}" data-units="{markable}"{hidden}><h2 class="{change}">{path}{mark_file}</h2><div class="code"><div class="lines">{inner}</div></div></section>"#,
+            r#"<section class="file" id="{id}{suffix}" data-file="{index}" data-units="{markable}"{hidden}><h2 class="{change}">{path}{lines}{mark_file}</h2><div class="code"><div class="lines">{inner}</div></div></section>"#,
             id = self.id,
             index = self.index,
             change = self.change,
             path = self.path,
+            lines = self.lines,
         )
     }
 }
@@ -292,11 +310,13 @@ impl Renderer<'_> {
             FileChange::Modified => "",
         };
         let path = escape(&file.path);
+        let lines = line_counts(file.lines);
         let mut parts = FileParts {
             index,
             id: id.clone(),
             change,
             path: path.clone(),
+            lines: lines.clone(),
             module_id: None,
             header: String::new(),
             units: Vec::new(),
@@ -307,7 +327,7 @@ impl Renderer<'_> {
             FileContent::Rust(module) => {
                 write!(
                     self.tree,
-                    r##"<li class="file"><a href="#{id}" class="{change}" title="{path}">{path}</a><ul>"##
+                    r##"<li class="file"><a href="#{id}" class="{change}" title="{path}"><span class="path">{path}</span>{lines}</a><ul>"##
                 )
                 .unwrap();
                 self.module(module, &file.path, &mut parts);
@@ -326,7 +346,7 @@ impl Renderer<'_> {
                 let class = if reviewed { "file reviewed" } else { "file" };
                 write!(
                     self.tree,
-                    r##"<li class="{class}" data-key="{path}"><a href="#{id}" class="{change}" title="{path}">{path}</a></li>"##
+                    r##"<li class="{class}" data-key="{path}"><a href="#{id}" class="{change}" title="{path}"><span class="path">{path}</span>{lines}</a></li>"##
                 )
                 .unwrap();
                 parts
