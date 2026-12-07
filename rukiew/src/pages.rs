@@ -448,8 +448,6 @@ struct Page {
     title: String,
     /// The repo the page is about, linked next to Home.
     repo: Option<RepoId>,
-    /// Whether the page is the repo's own page, rather than a review within it.
-    repo_active: bool,
     /// What is being shown, at the top of the left pane.
     heading: String,
     /// Below the heading in the left pane: the CI checks of a pull request.
@@ -467,7 +465,6 @@ impl Page {
         Page {
             title: title.to_owned(),
             repo: repo.cloned(),
-            repo_active: false,
             heading: String::new(),
             checks: String::new(),
             tree: String::new(),
@@ -486,10 +483,10 @@ impl Page {
         let home_class = if self.repo.is_none() { "active" } else { "" };
         let mut tabs = format!(r#"<a href="/" class="{home_class}">Home</a>"#);
         if let Some(repo) = &self.repo {
-            let class = if self.repo_active { "active" } else { "" };
+            // the repo's own page and every page within it, such as reviews
             write!(
                 tabs,
-                r#"<a href="{}" class="{class}" title="{}">{}</a>"#,
+                r#"<a href="{}" class="active" title="{}">{}</a>"#,
                 repo.href(),
                 escape(&repo.full()),
                 escape(&repo.name),
@@ -682,7 +679,6 @@ async fn broken_registrations(state: &state::State, repo: &RepoId) -> Vec<String
 
 fn register_page(repo: &RepoId) -> Page {
     let mut page = Page::new(&repo.full(), Some(repo));
-    page.repo_active = true;
     page.main = format!(
         r#"<section class="prs"><h2>{full} is not registered</h2><p>rukiew does not know where your local clone of <a href="https://github.com/{full}">{full}</a> is.
 Run this in the clone, then refresh this page:</p><pre class="command">rukiew --register</pre>
@@ -993,7 +989,6 @@ async fn repo_page(github: &github::Github, repo: &RepoId) -> Result<Page> {
         blocking(move || Ok(rukiew_core::git::branches(&branch_dir)?)),
     );
     let mut page = Page::new(&repo.full(), Some(repo));
-    page.repo_active = true;
     // the left pane only has the tabs and the repo list, so the list stays put when moving
     // between the home page and repo pages
     let mut main = String::new();

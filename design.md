@@ -392,7 +392,7 @@ Pages:
   * Descriptions are written by anyone, so pages only run scripts served by rukiew itself, enforced with a Content-Security-Policy.
 * `/repo/<owner>/<name>/branch/<branch>` reviews a local branch against the merge base with main/master.
   The checked out branch includes uncommitted changes.
-* A review page's left pane is headed by `Home | <repo name>` links.
+* A review page's left pane is headed by `Home | <repo name>` links, with `<repo name>` highlighted as on the repo's own page.
 
 Reviewing needs a local clone, so rukiew must be told where each repo's clone is:
 
