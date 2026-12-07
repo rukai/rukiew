@@ -113,6 +113,12 @@ impl Writer {
 
     fn line(&mut self, line: &Line, base: usize) {
         let kind = line.kind();
+        // an added or removed blank line is not indented
+        let indent = if line.spans.iter().all(|s| s.text.is_empty()) {
+            0
+        } else {
+            base + line.indent
+        };
         let line_color = match kind {
             LineKind::Added => Some(ansi::GREEN),
             LineKind::Removed => Some(ansi::RED),
@@ -122,7 +128,7 @@ impl Writer {
             // the whole line in one color
             let mut text = String::new();
             text.push(prefix(kind));
-            text.extend(std::iter::repeat_n(' ', base + line.indent));
+            text.extend(std::iter::repeat_n(' ', indent));
             for span in &line.spans {
                 text.push_str(&span.text);
             }
@@ -135,7 +141,7 @@ impl Writer {
         } else {
             self.out.push(prefix(kind));
         }
-        self.indent(base + line.indent);
+        self.indent(indent);
         for span in &line.spans {
             match (kind, span.kind, self.ansi) {
                 (LineKind::Mixed, SpanKind::Removed, true) => {

@@ -1,6 +1,18 @@
 >>> blank lines added and removed within functions and struct bodies are marked, those between module items are not
 ===lib.rs
  mod example {
+     fn only_blank_added() {
+         let a = 1;
++
+         let b = 2;
+     }
+
+     fn only_blank_removed() {
+         let a = 1;
+-
+         let b = 2;
+     }
+
      fn with_change() {
          let a = 1;
 
@@ -12,14 +24,20 @@
      fn removed_statements() {
          let a = 1;
 -        let b = 2;
-
+-
 -        let c = 3;
          let d = 4;
      }
 
+     struct Fields {
+         a: u32,
++
+         b: u32,
+     }
+
 +    fn added() {
 +        let a = 1;
-
++
 +        let b = 2;
 +    }
 

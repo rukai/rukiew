@@ -1,5 +1,6 @@
 //! Classifies the items of a module, impl block or trait definition.
 
+use std::fmt::Write;
 use std::ops::Range;
 
 use crate::ItemKind;
@@ -58,6 +59,26 @@ impl Item<'_> {
         self.src.tokens[self.range.end - 1].end_line
     }
 
+    /// The lines of the bodies of this unordered scope and the ones nested in it that are between
+    /// their items, such as the blank lines separating the methods of an impl block.
+    pub fn scope_lines(&self, out: &mut std::collections::HashSet<usize>) {
+        let Some(body) = self.body else {
+            return;
+        };
+        let (Some(open), Some(close)) = (body.open, body.close) else {
+            return;
+        };
+        let mut lines: std::collections::HashSet<usize> =
+            (self.src.tokens[open].line..=self.src.tokens[close].line).collect();
+        for child in classify_all(self.src, &body.elems, false) {
+            for l in child.first_line()..=child.last_line() {
+                lines.remove(&l);
+            }
+            child.scope_lines(out);
+        }
+        out.extend(lines);
+    }
+
     pub fn header_key(&self) -> String {
         atoms_key(self.src, self.header)
     }
@@ -77,6 +98,23 @@ fn ident_after(src: &Source, atoms: &[Atom], i: usize) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The blank lines within an item, as part of its key: blank lines are formatting, but adding or
+/// removing one within an item is still shown as a change.
+fn blank_lines_key(src: &Source, range: Range<usize>) -> String {
+    let mut key = String::new();
+    let mut prev: Option<usize> = None;
+    for (i, t) in range.filter(|&t| !src.is_sep[t]).enumerate() {
+        if let Some(p) = prev {
+            let blank = src.blank_lines(p, t).count();
+            if blank > 0 {
+                write!(key, "\n{i}x{blank}").unwrap();
+            }
+        }
+        prev = Some(t);
+    }
+    key
+}
+
 pub fn classify<'a>(src: &'a Source, elem: &'a Elem, module_level: bool) -> Option<Item<'a>> {
     let first = first_tok_elem(elem)?;
     let last = last_tok_elem(elem)?;
@@ -94,7 +132,7 @@ pub fn classify<'a>(src: &'a Source, elem: &'a Elem, module_level: bool) -> Opti
         kind: ItemKind::Other,
         name: None,
         ident: None,
-        key: key.clone(),
+        key: format!("{key}{}", blank_lines_key(src, first..last + 1)),
         match_key: String::new(),
         class: Class::Unordered,
         comment_block: false,

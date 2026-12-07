@@ -1,6 +1,6 @@
 //! Lays out a token matching as rows of code, in the new layout.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 
 use crate::lexer::{Source, TokKind};
@@ -27,6 +27,16 @@ impl RowInfo {
     }
 }
 
+#[derive(Default)]
+struct BlankChanges {
+    /// New lines that are added blank lines.
+    added: HashSet<usize>,
+    /// Removed blank lines shown before the rows of a removed run.
+    before_run: BTreeMap<usize, usize>,
+    /// Removed blank lines shown before a new line, after any removed code placed before it.
+    before_line: BTreeMap<usize, usize>,
+}
+
 struct Run {
     toks: Vec<usize>,
     /// Inserted before this new token.
@@ -44,6 +54,17 @@ enum Piece {
     /// Part of a token spanning lines.
     TokPart(usize, usize),
     Removed(usize),
+}
+
+/// An added or removed blank line, marked like any other changed line.
+pub fn changed_blank(kind: SpanKind) -> Row {
+    Row::Line(Line {
+        indent: 0,
+        spans: vec![Span {
+            kind,
+            text: String::new(),
+        }],
+    })
 }
 
 /// Normalize the whitespace between two old tokens for inline display.
@@ -345,7 +366,7 @@ impl Renderer<'_> {
             let slice = &text[from.min(to)..to];
             if slice.trim().is_empty() {
                 out.push(RowInfo {
-                    row: Row::Blank,
+                    row: changed_blank(SpanKind::Removed),
                     line: None,
                     anchor,
                 });
@@ -465,7 +486,7 @@ impl Renderer<'_> {
                     (0, o_lines[i])
                 };
                 let row = if text.trim().is_empty() {
-                    Row::Blank
+                    changed_blank(SpanKind::Removed)
                 } else {
                     Row::Line(Line {
                         indent,
@@ -479,9 +500,22 @@ impl Renderer<'_> {
             }
         }
 
+        let blanks = self.blank_changes(&runs, &lines);
+        let removed_blanks = |out: &mut Vec<RowInfo>, count: usize, anchor: usize| {
+            for _ in 0..count {
+                out.push(RowInfo {
+                    row: changed_blank(SpanKind::Removed),
+                    line: None,
+                    anchor,
+                });
+            }
+        };
+
         for line in first_line..=last_line + 1 {
             if let Some(rs) = own_by_line.get(&line) {
                 for &r in rs {
+                    let count = blanks.before_run.get(&r).copied().unwrap_or(0);
+                    removed_blanks(&mut out, count, line);
                     self.own_rows(&runs[r], &mut out, line);
                 }
             }
@@ -492,6 +526,8 @@ impl Renderer<'_> {
                     anchor: line,
                 });
             }
+            let count = blanks.before_line.get(&line).copied().unwrap_or(0);
+            removed_blanks(&mut out, count, line);
             if line > last_line {
                 break;
             }
@@ -505,10 +541,68 @@ impl Renderer<'_> {
                     });
                 }
                 None => out.push(RowInfo {
-                    row: Row::Blank,
+                    row: if blanks.added.contains(&line) {
+                        changed_blank(SpanKind::Added)
+                    } else {
+                        Row::Blank
+                    },
                     line: Some(line),
                     anchor: line,
                 }),
+            }
+        }
+        out
+    }
+
+    /// The blank lines added and removed between each pair of consecutive kept tokens.
+    ///
+    /// Blank lines are compared by count, the first ones of the new version are the kept ones.
+    /// Blank lines within removed code shown on its own rows are shown by those rows.
+    fn blank_changes(&self, runs: &[Run], lines: &BTreeMap<usize, Vec<Piece>>) -> BlankChanges {
+        let mut out = BlankChanges::default();
+        let covered: HashSet<usize> = runs
+            .iter()
+            .filter(|r| r.own_row)
+            .flat_map(|r| {
+                let first = r
+                    .toks
+                    .iter()
+                    .find(|&&t| !self.o.is_sep[t])
+                    .unwrap_or(&r.toks[0]);
+                let last = *r.toks.last().unwrap();
+                self.o.tokens[*first].line..=self.o.tokens[last].end_line
+            })
+            .collect();
+        let kept: Vec<(usize, usize)> = self
+            .n_range
+            .clone()
+            .filter_map(|t| Some((t, self.counterpart(t)?)))
+            .collect();
+        for pair in kept.windows(2) {
+            let [(a, oa), (b, ob)] = *pair else {
+                unreachable!()
+            };
+            let new: Vec<usize> = (self.n.tokens[a].end_line + 1..self.n.tokens[b].line)
+                .filter(|l| !lines.contains_key(l))
+                .collect();
+            let old: Vec<usize> = self
+                .o
+                .blank_lines(oa, ob)
+                .filter(|l| !covered.contains(l))
+                .collect();
+            out.added.extend(new.iter().skip(old.len()));
+            for &l in old.iter().skip(new.len()) {
+                // placed before the old code that followed it
+                let next = (oa + 1..=ob)
+                    .find(|&x| self.o.tokens[x].line > l)
+                    .unwrap_or(ob);
+                match runs
+                    .iter()
+                    .position(|r| r.own_row && r.toks.contains(&next))
+                {
+                    Some(r) => *out.before_run.entry(r).or_default() += 1,
+                    None => *out.before_line.entry(self.n.tokens[b].line).or_default() += 1,
+                }
             }
         }
         out
@@ -778,7 +872,10 @@ pub fn whole_rows(
         };
         let slice = &text[from.min(to)..to];
         if slice.trim().is_empty() {
-            out.push(Row::Blank);
+            out.push(match kind {
+                SpanKind::Unchanged => Row::Blank,
+                _ => changed_blank(kind),
+            });
             continue;
         }
         let indent = if line == start_line {

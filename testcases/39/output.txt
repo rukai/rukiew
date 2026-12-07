@@ -429,7 +429,7 @@
 -                pieces.push((start, text.len(), mark));
 -            }
 -            let regions = self.hl.line(&text, &mut self.classes);
-
+-
 -            write!(
 -                self.main,
 -                r#"<div class="r {class}"><span class="p">{prefix}</span>"#
@@ -886,7 +886,7 @@
 +                pieces.push((start, text.len(), mark));
 +            }
 +            let regions = self.hl.line(&text, &mut self.classes);
-
++
 +            write!(
 +                self.main,
 +                r#"<div class="r {class}"><span class="p">{prefix}</span>"#
@@ -986,7 +986,7 @@
 +            // fn a is unchanged by the second revision, fn b is new to it
 +            assert_eq!(second[0], first[0]);
 +            assert_eq!(second.len(), 2);
-
++
 +            let third = review(
 +                &[("lib.rs", OLD)],
 +                &[("lib.rs", &OLD.replace("one", "eins"))],
@@ -1009,7 +1009,7 @@
 +            let notes = all.iter().find(|(k, _)| k == "notes.txt").unwrap();
 +            let marks: BTreeMap<String, String> = [a.clone(), notes.clone()].into_iter().collect();
 +            let page = render(&review, &marks);
-
++
 +            let (above, below) = page.main.split_once(r#"<div id="reviewed">"#).unwrap();
 +            let keys = |html: &str| units(html).into_iter().map(|(k, _)| k).collect::<Vec<_>>();
 +            assert_eq!(
@@ -1028,7 +1028,7 @@
 +                page.tree
 +                    .contains(r#"class="file reviewed" data-key="notes.txt""#)
 +            );
-
++
 +            // a mark of an older version of a unit does not count
 +            let stale: BTreeMap<String, String> = [(a.0.clone(), "0".repeat(16))].into_iter().collect();
 +            let page = render(&review, &stale);

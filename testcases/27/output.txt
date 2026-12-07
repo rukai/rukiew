@@ -5,7 +5,7 @@
              >>> the input of select! does not parse as Rust, so it is diffed as tokens
              tokio::select! {
 +                biased;
-
++
                  >>> each arm body parses as Rust in both versions, so it is diffed as Rust
                  Some(msg) = rx.recv() => {
 ~                    handle(msg{+, &state+}).await;
