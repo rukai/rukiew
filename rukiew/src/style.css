@@ -439,13 +439,14 @@ a.pr:hover {
 }
 
 /* the status of a pull request, see pr_link in pages.rs.
-   An svg circle stays round when fractional scaling rounds the box to unequal sides */
+   An svg circle stays round when fractional scaling rounds the box to unequal sides.
+   The box is rounded down too, so a 1px margin inside it keeps the circle's edge from being
+   clipped, and a negative margin keeps it laid out as 20px */
 .dot {
   flex: none;
-  width: 20px;
-  height: 20px;
-  /* the draft's dots reach the edge of the viewBox */
-  overflow: visible;
+  width: 22px;
+  height: 22px;
+  margin: -1px;
 }
 .dot circle {
   stroke: #1f2328;
