@@ -300,6 +300,8 @@ pub enum Action {
     Approve,
     /// Merge, leaving the feedback as a comment.
     Merge,
+    /// Bring the base branch into it, as GitHub's "Update branch" button does.
+    UpdateBranch,
 }
 
 /// A page of a list of pull requests, see [`PAGE_SIZE`].
@@ -515,12 +517,53 @@ pub struct Head {
     state: PrState,
     #[serde(deserialize_with = "head_checks")]
     pub checks: Vec<Check>,
+    merge_state_status: String,
+    viewer_can_update_branch: bool,
 }
 
 impl Head {
     pub fn is_open(&self) -> bool {
         self.state == PrState::Open
     }
+
+    /// Whether the branch is behind its base branch in a way that blocks merging, and the user
+    /// can update it, see [`Action::UpdateBranch`].
+    pub fn can_update_branch(&self) -> bool {
+        self.merge_state_status == "BEHIND" && self.viewer_can_update_branch
+    }
+}
+
+/// The last commit of a pull request and its parents, see [`Github::update_branch`].
+const TIP_FIELDS: &str =
+    "tip: commits(last: 1) { nodes { commit { oid parents(first: 2) { nodes { oid } } } } }";
+
+#[derive(Deserialize)]
+struct Tip {
+    #[serde(deserialize_with = "last_commit")]
+    tip: TipCommit,
+}
+
+#[derive(Deserialize)]
+struct TipCommit {
+    oid: String,
+    parents: Nodes<Oid>,
+}
+
+#[derive(Deserialize)]
+struct Oid {
+    oid: String,
+}
+
+fn last_commit<'de, D: serde::Deserializer<'de>>(d: D) -> Result<TipCommit, D::Error> {
+    #[derive(Deserialize)]
+    struct CommitNode {
+        commit: TipCommit,
+    }
+    Nodes::<CommitNode>::deserialize(d)?
+        .nodes
+        .pop()
+        .map(|n| n.commit)
+        .ok_or_else(|| serde::de::Error::custom("the pull request has no commits"))
 }
 
 impl Github {
@@ -633,22 +676,27 @@ query($owner: String!, $name: String!) {{
             pull_request: Head,
         }
         let (owner, name) = split_repo(name_with_owner)?;
-        let data: Data = self.graphql(
-        &format!(
-            r#"
+        let data: Data = self
+            .graphql(
+                &format!(
+                    r#"
 query($owner: String!, $name: String!) {{
-  repository(owner: $owner, name: $name) {{ pullRequest(number: {number}) {{ headRefOid state {CHECK_FIELDS} }} }}
+  repository(owner: $owner, name: $name) {{ pullRequest(number: {number}) {{
+    headRefOid state mergeStateStatus viewerCanUpdateBranch {CHECK_FIELDS}
+  }} }}
 }}"#
-        ),
-        &[("owner", owner), ("name", name)],
-    )
-    .await?;
+                ),
+                &[("owner", owner), ("name", name)],
+            )
+            .await?;
         Ok(data.repository.pull_request)
     }
 
     /// Act on a pull request, leaving `feedback` as the review's body or as a comment.
-    /// Requesting changes and commenting need feedback, the rest do not.
-    /// `head` is the commit the user reviewed: merging is refused when newer commits were pushed since.
+    /// Requesting changes and commenting need feedback, updating the branch ignores it, the rest do not.
+    /// `head` is the commit the user reviewed: merging and updating the branch are refused when
+    /// newer commits were pushed since.
+    /// Returns the new head commit when the action made one.
     #[tracing::instrument(name = "github: act", skip_all)]
     pub async fn act(
         &self,
@@ -657,14 +705,14 @@ query($owner: String!, $name: String!) {{
         action: Action,
         feedback: &str,
         head: &str,
-    ) -> Result<()> {
+    ) -> Result<Option<String>> {
         let feedback = feedback.trim();
         if feedback.is_empty() && matches!(action, Action::RequestChanges | Action::Comment) {
             bail!("write some feedback first");
         }
-        let number = number.to_string();
+        let number_arg = number.to_string();
         let gh = async |command: &str, extra: &[&str]| -> Result<()> {
-            let mut args = vec!["pr", command, &number, "--repo", name_with_owner];
+            let mut args = vec!["pr", command, &number_arg, "--repo", name_with_owner];
             args.extend(extra);
             run("gh", None, &args).await.map(drop)
         };
@@ -679,11 +727,13 @@ query($owner: String!, $name: String!) {{
                 } else {
                     &[&comment]
                 };
-                gh("close", comment).await
+                gh("close", comment).await?;
             }
-            Action::RequestChanges => gh("review", &[&["--request-changes"], body].concat()).await,
-            Action::Comment => gh("review", &[&["--comment"], body].concat()).await,
-            Action::Approve => gh("review", &[&["--approve"], body].concat()).await,
+            Action::RequestChanges => {
+                gh("review", &[&["--request-changes"], body].concat()).await?
+            }
+            Action::Comment => gh("review", &[&["--comment"], body].concat()).await?,
+            Action::Approve => gh("review", &[&["--approve"], body].concat()).await?,
             Action::Merge => {
                 let method = self.merge_method(name_with_owner).await?;
                 gh("merge", &[method, "--match-head-commit", head]).await?;
@@ -693,9 +743,97 @@ query($owner: String!, $name: String!) {{
                         .await
                         .context("merged, but failed to leave the feedback")?;
                 }
-                Ok(())
+            }
+            Action::UpdateBranch => {
+                return self
+                    .update_branch(name_with_owner, number, head)
+                    .await
+                    .map(Some);
             }
         }
+        Ok(None)
+    }
+
+    /// Merge the base branch into a pull request's branch, as GitHub's "Update branch" button does,
+    /// unless commits newer than `head` were pushed. Returns the merge commit, the new head.
+    /// GitHub may make the merge commit after answering, so its answer is followed by polling.
+    /// The new head is only returned if it is that merge commit, a child of `head`: anything else
+    /// was pushed by someone else, and the user has not reviewed it.
+    #[tracing::instrument(name = "github: update branch", skip_all)]
+    async fn update_branch(
+        &self,
+        name_with_owner: &str,
+        number: u64,
+        head: &str,
+    ) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Data<T> {
+            repository: Repo<T>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Repo<T> {
+            pull_request: T,
+        }
+        #[derive(Deserialize)]
+        struct Id {
+            id: String,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Mutation {
+            update_pull_request_branch: Updated,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Updated {
+            pull_request: Tip,
+        }
+        let (owner, name) = split_repo(name_with_owner)?;
+        let pr_query = |fields: &str| {
+            format!(
+                r#"
+query($owner: String!, $name: String!) {{
+  repository(owner: $owner, name: $name) {{ pullRequest(number: {number}) {{ {fields} }} }}
+}}"#
+            )
+        };
+        let id: Data<Id> = self
+            .graphql(&pr_query("id"), &[("owner", owner), ("name", name)])
+            .await?;
+        let updated: Mutation = self
+            .graphql(
+                &format!(
+                    r#"
+mutation($id: ID!, $head: GitObjectID!) {{
+  updatePullRequestBranch(input: {{ pullRequestId: $id, expectedHeadOid: $head, updateMethod: MERGE }}) {{
+    pullRequest {{ {TIP_FIELDS} }}
+  }}
+}}"#
+                ),
+                &[("id", &id.repository.pull_request.id), ("head", head)],
+            )
+            .await?;
+        let mut tip = updated.update_pull_request_branch.pull_request.tip;
+        for _ in 0..20 {
+            if tip.oid != head {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            let data: Data<Tip> = self
+                .graphql(&pr_query(TIP_FIELDS), &[("owner", owner), ("name", name)])
+                .await?;
+            tip = data.repository.pull_request.tip;
+        }
+        if tip.oid == head {
+            bail!("GitHub accepted the update, but has not updated the branch yet");
+        }
+        if !tip.parents.nodes.iter().any(|p| p.oid == head) {
+            bail!(
+                "the branch was updated, but other commits were pushed too, refresh to review them"
+            );
+        }
+        Ok(tip.oid)
     }
 
     /// The `gh pr merge` flag for the merge method GitHub offers the user first on the repo.

@@ -19,7 +19,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "6"
 syntect = { version = "5", default-features = false, features = ["parsing", "regex-fancy"] }
-tokio = { version = "1", features = ["macros", "net", "process", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "net", "process", "rt-multi-thread", "time"] }
 two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "registry", "std"] }

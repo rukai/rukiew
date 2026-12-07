@@ -321,6 +321,7 @@ async fn mark(body: String) -> Reply {
 }
 
 /// Act on a pull request on GitHub. Answered without a page, the script shows the outcome.
+/// When the action made a new head commit, it is answered as `{"head": ...}`.
 async fn act(
     State(app): State<Arc<App>>,
     UrlPath(params): UrlPath<Params>,
@@ -343,7 +344,14 @@ async fn act(
             )
             .await
     });
-    Ok(Reply::done(task.await.map_err(Into::into).and_then(|r| r)))
+    Ok(match task.await.map_err(Into::into).and_then(|r| r) {
+        Ok(Some(head)) => Reply {
+            content_type: "application/json",
+            ..Reply::page(200, serde_json::json!({ "head": head }).to_string())
+        },
+        Ok(None) => Reply::done(Ok(())),
+        Err(e) => Reply::done(Err(e)),
+    })
 }
 
 /// A page, or the page saying what failed.
@@ -1006,6 +1014,7 @@ fn checks_json(head: &github::Head) -> serde_json::Value {
         "open": head.is_open(),
         "pending": any_pending(&head.checks),
         "html": checks(&head.checks),
+        "canUpdateBranch": head.can_update_branch(),
     })
 }
 
@@ -1091,7 +1100,7 @@ fn pr_top(repo: &RepoId, pr: &github::PullRequest, lines: rukiew_core::LineCount
         format!(r#"<div class="merged-row"><span class="merged">Merged</span>{lines}</div>"#)
     } else {
         format!(
-            r#"<form class="feedback" data-url="{}/pr/{}/action" data-head="{}"><textarea name="feedback" rows="3" placeholder="Feedback"></textarea><div class="buttons"><button type="button" class="close" data-action="close">Close</button><button type="button" class="reject" data-action="request-changes">Reject</button><button type="button" data-action="comment">Feedback</button><button type="button" class="approve" data-action="approve">Approve</button><button type="button" class="merge" data-action="merge">Merge</button><span class="outcome"></span>{lines}</div></form>"#,
+            r#"<form class="feedback" data-url="{}/pr/{}/action" data-head="{}"><textarea name="feedback" rows="3" placeholder="Feedback"></textarea><div class="buttons"><button type="button" class="close" data-action="close">Close</button><button type="button" class="reject" data-action="request-changes">Reject</button><button type="button" data-action="comment">Feedback</button><button type="button" class="approve" data-action="approve">Approve</button><button type="button" class="update" data-action="update-branch" title="Merge the latest changes of the base branch into this branch" hidden>Update branch</button><button type="button" class="merge" data-action="merge">Merge</button><span class="outcome"></span>{lines}</div></form>"#,
             repo.href(),
             pr.number,
             escape(&pr.head_ref_oid),

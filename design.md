@@ -392,6 +392,10 @@ Pages:
       Reject and Feedback need some feedback, Approve does not.
     * Close closes the PR without merging and Merge merges it, both after asking for confirmation, and both leave the feedback, if any, as a comment.
       Merge uses the merge method GitHub offers the user first on the repo, and is refused when commits were pushed after the page loaded, so only what was reviewed is merged.
+    * While the PR's branch is behind its base branch in a way that blocks merging, and the user can update it, an Update branch button shows before Merge.
+      It merges the base branch into the PR's branch, as GitHub's button does, and is refused when commits were pushed after the page loaded.
+      The page then reviews the resulting merge commit in place of the reviewed head without reloading, since it only brings in the base branch, so Merge merges it without the notice of new commits.
+      If anything else was pushed too, the notice shows as usual.
     * A merged PR has no feedback box, a purple Merged badge stands in place of its buttons.
       Merging from the page replaces the feedback box the same way, without reloading.
     * The total lines the PR adds and removes are shown at the right of the row of buttons, or of the Merged badge, lined up with the edge of the feedback box.

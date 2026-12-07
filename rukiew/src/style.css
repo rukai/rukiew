@@ -654,6 +654,8 @@ form.feedback button.reject { border-color: #cf222e; color: #cf222e; background:
 form.feedback button.reject:hover { background: #cf222e; color: #fff; }
 form.feedback button.approve { border-color: #1a7f37; color: #1a7f37; background: #fff; }
 form.feedback button.approve:hover { background: #1a7f37; color: #fff; }
+form.feedback button.update { border-color: #1a7f37; color: #1a7f37; background: #fff; }
+form.feedback button.update:hover { background: #1a7f37; color: #fff; }
 form.feedback button.merge { border-color: #1a7f37; background: #1f883d; color: #fff; }
 form.feedback button.merge:hover { background: #1a7f37; }
 form.feedback button:disabled { opacity: 0.5; cursor: default; }
