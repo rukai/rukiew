@@ -115,6 +115,12 @@ impl Source {
         text.len() - text.trim_start().len()
     }
 
+    /// The blank lines between two tokens.
+    pub fn blank_lines(&self, a: usize, b: usize) -> impl Iterator<Item = usize> + '_ {
+        (self.tokens[a].end_line + 1..self.tokens[b].line)
+            .filter(|&l| self.line_text(l).trim().is_empty())
+    }
+
     /// Whether the token is the first token on its line.
     pub fn starts_line(&self, tok: usize) -> bool {
         tok == 0 || self.tokens[tok - 1].end_line < self.tokens[tok].line

@@ -201,11 +201,13 @@ impl Ctx {
     }
 
     fn process_block(&mut self, b: &EBlock) {
-        // units: statements and removed rows, in display order
+        // units: statements, removed rows and changed lines between statements, such as an
+        // added blank line, in display order
         #[derive(Clone, Copy)]
         enum Unit {
             Stmt(usize),
             Removed(usize),
+            Line(usize),
         }
         let mut units: Vec<Unit> = Vec::new();
         let mut removed: Vec<usize> = self
@@ -217,23 +219,32 @@ impl Ctx {
             })
             .collect();
         removed.sort_unstable();
-        let mut ri = 0;
+        let mut lines: Vec<usize> = (b.open + 1..b.close)
+            .filter(|l| {
+                self.changed.contains(l) && !b.stmts.iter().any(|s| s.first <= *l && *l <= s.last)
+            })
+            .collect();
+        // a removed row comes before the line it is placed before
+        let mut between: Vec<(usize, bool, Unit)> = removed
+            .iter()
+            .map(|&x| (x, false, Unit::Removed(x)))
+            .chain(lines.drain(..).map(|l| (l, true, Unit::Line(l))))
+            .collect();
+        between.sort_by_key(|&(at, line, _)| (at, line));
+        let mut bi = 0;
         for (i, s) in b.stmts.iter().enumerate() {
-            while ri < removed.len() && removed[ri] <= s.first {
-                units.push(Unit::Removed(removed[ri]));
-                ri += 1;
+            while bi < between.len() && between[bi].0 <= s.first {
+                units.push(between[bi].2);
+                bi += 1;
             }
             units.push(Unit::Stmt(i));
         }
-        while ri < removed.len() {
-            units.push(Unit::Removed(removed[ri]));
-            ri += 1;
-        }
+        units.extend(between[bi..].iter().map(|b| b.2));
 
         let changed: Vec<bool> = units
             .iter()
             .map(|u| match u {
-                Unit::Removed(_) => true,
+                Unit::Removed(_) | Unit::Line(_) => true,
                 Unit::Stmt(i) => self.has_change(b.stmts[*i].first, b.stmts[*i].last),
             })
             .collect();
@@ -245,7 +256,7 @@ impl Ctx {
                     .iter()
                     .map(|u| match u {
                         Unit::Stmt(i) => Some(*i),
-                        Unit::Removed(_) => None,
+                        Unit::Removed(_) | Unit::Line(_) => None,
                     })
                     .collect::<Vec<_>>(),
                 &changed,
@@ -254,10 +265,12 @@ impl Ctx {
         }
 
         for (u, unit) in units.iter().enumerate() {
-            if let Unit::Stmt(i) = unit
-                && changed[u]
-            {
-                self.process_stmt(&b.stmts[*i]);
+            match *unit {
+                Unit::Stmt(i) if changed[u] => self.process_stmt(&b.stmts[i]),
+                Unit::Line(l) => {
+                    self.show.insert(l);
+                }
+                _ => {}
             }
         }
 
@@ -272,13 +285,14 @@ impl Ctx {
                 Some(u) => match units[u] {
                     Unit::Stmt(i) => b.stmts[i].last + 1,
                     Unit::Removed(x) => x,
+                    Unit::Line(l) => l + 1,
                 },
             };
             let upper = match q {
                 None => b.close as isize - 1,
                 Some(u) => match units[u] {
                     Unit::Stmt(i) => b.stmts[i].first as isize - 1,
-                    Unit::Removed(x) => x as isize - 1,
+                    Unit::Removed(x) | Unit::Line(x) => x as isize - 1,
                 },
             };
             if upper < lower as isize {
@@ -296,14 +310,14 @@ impl Ctx {
                 (from..to)
                     .filter_map(|u| match units[u] {
                         Unit::Stmt(i) => Some(i),
-                        Unit::Removed(_) => None,
+                        Unit::Removed(_) | Unit::Line(_) => None,
                     })
                     .collect()
             };
             let ctx_side = |side: Option<usize>| match side {
                 None => false,
                 Some(u) => match units[u] {
-                    Unit::Removed(_) => true,
+                    Unit::Removed(_) | Unit::Line(_) => true,
                     Unit::Stmt(i) => self.self_changed(&b.stmts[i]),
                 },
             };
