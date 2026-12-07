@@ -438,27 +438,28 @@ a.pr:hover {
   background: var(--pane);
 }
 
-/* the status of a pull request, see pr_link in pages.rs */
+/* the status of a pull request, see pr_link in pages.rs.
+   An svg circle stays round when fractional scaling rounds the box to unequal sides */
 .dot {
   flex: none;
   width: 20px;
   height: 20px;
-  box-sizing: border-box;
-  border: 1.5px solid #1f2328;
-  border-radius: 50%;
 }
-
-.dot.s-other { background: #afb8c1; }
-/* evenly spaced dots, a dotted border is drawn unevenly around a circle */
-.dot.s-draft {
-  border: none;
-  background:
-    radial-gradient(closest-side, #fff calc(100% - 2px), transparent calc(100% - 1.5px)),
-    repeating-conic-gradient(#1f2328 0 9deg, transparent 9deg 18deg);
+.dot circle {
+  stroke: #1f2328;
+  stroke-width: 1.5;
 }
-.dot.s-approved { background: #1a7f37; }
-.dot.s-failing { background: #cf222e; }
-.dot.s-merged { background: #8250df; }
+.dot.s-other circle { fill: #afb8c1; }
+/* 16 round dots, pathLength="16" spaces them evenly */
+.dot.s-draft circle {
+  fill: #fff;
+  stroke-width: 2;
+  stroke-dasharray: 0 1;
+  stroke-linecap: round;
+}
+.dot.s-approved circle { fill: #1a7f37; }
+.dot.s-failing circle { fill: #e5534b; }
+.dot.s-merged circle { fill: #8250df; }
 
 a.pr .num {
   color: var(--muted);
