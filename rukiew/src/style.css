@@ -444,15 +444,17 @@ a.pr:hover {
   width: 20px;
   height: 20px;
   box-sizing: border-box;
+  border: 1.5px solid #1f2328;
   border-radius: 50%;
 }
 
-.dot.s-other { background: #fff; border: 1.5px solid #1f2328; }
-/* evenly spaced dashes, a dashed border is drawn unevenly around a circle */
+.dot.s-other { background: #afb8c1; }
+/* evenly spaced dots, a dotted border is drawn unevenly around a circle */
 .dot.s-draft {
+  border: none;
   background:
-    radial-gradient(closest-side, #d1d9e0 calc(100% - 2px), transparent calc(100% - 1.5px)),
-    repeating-conic-gradient(#8c959f 0 15deg, transparent 15deg 30deg);
+    radial-gradient(closest-side, #fff calc(100% - 2px), transparent calc(100% - 1.5px)),
+    repeating-conic-gradient(#1f2328 0 9deg, transparent 9deg 18deg);
 }
 .dot.s-approved { background: #1a7f37; }
 .dot.s-failing { background: #cf222e; }
