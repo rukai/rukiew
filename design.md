@@ -366,7 +366,8 @@ GitHub is accessed through the [GitHub CLI](https://cli.github.com) `gh`, so ruk
 
 Pages:
 
-* `/` lists the user's open PRs on all of GitHub, those created by the user and those requesting the user's review, followed by the registered repos.
+* `/` lists the user's open PRs on all of GitHub, those created by the user and those requesting the user's review.
+* The left pane of `/` and `/repo/<owner>/<name>` lists the registered repos, highlighting the repo being viewed.
   * Repos registered to the same local clone are shown as one entry, named after the repo that is not a fork, as a clone often has remotes for both a repo and the user's fork of it.
     When that does not decide, the repo at the `origin` remote is used, then the first remote alphabetically.
 * `/repo/<owner>/<name>` lists a registered repo's 10 most recently updated open or merged PRs, followed by its local branches.

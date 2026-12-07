@@ -58,15 +58,6 @@ if (location.hash) {
   jumpTo(location.hash.slice(1));
 }
 
-// Shows the rest of a list cut short by `list` in pages.rs.
-document.addEventListener("click", (event) => {
-  const button = event.target.closest("button.show-more");
-  if (button) {
-    button.previousElementSibling.querySelector(".more").hidden = false;
-    button.remove();
-  }
-});
-
 // Fetches the next page of a list of pull requests and appends it to the list,
 // see `more_button` in pages.rs. The button then fetches the page after, or goes away after the last.
 document.addEventListener("click", async (event) => {
