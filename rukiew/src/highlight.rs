@@ -6,7 +6,7 @@
 //! Each foreground style is given a CSS class, see [`Classes`].
 
 use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 
 use syntect::easy::HighlightLines;
 use syntect::highlighting::{FontStyle, Style, Theme};
@@ -20,11 +20,34 @@ static THEME: LazyLock<Theme> = LazyLock::new(|| {
         .clone()
 });
 
-/// Load the syntax definitions and theme ahead of the first request.
+/// Load the syntax definitions and theme ahead of the first request, then warm up the most
+/// common syntaxes in the background, see [`WARM_UP`].
 pub fn init() {
     LazyLock::force(&SYNTAXES);
     LazyLock::force(&THEME);
+    std::thread::spawn(|| {
+        let _span = tracing::info_span!("highlight: warm up").entered();
+        let mut classes = Classes::default();
+        for (path, text) in WARM_UP {
+            let mut hl = Highlighter::new(syntax_for(path));
+            for line in text.lines() {
+                hl.line(line, &mut classes);
+            }
+        }
+    });
 }
+
+/// Files highlighted at startup, as syntect only compiles a syntax's patterns once they are first
+/// needed, which would otherwise slow down the first page showing each syntax by tens of
+/// milliseconds. rukiew's own files are realistic examples of each.
+const WARM_UP: &[(&str, &str)] = &[
+    ("a.rs", include_str!("html.rs")),
+    ("a.rs", include_str!("pages.rs")),
+    ("a.md", include_str!("../../design.md")),
+    ("a.js", include_str!("app.js")),
+    ("a.css", include_str!("style.css")),
+    ("a.toml", include_str!("../Cargo.toml")),
+];
 
 /// Pick the syntax for a file path, falling back to plain text.
 pub fn syntax_for(path: &str) -> &'static SyntaxReference {
@@ -41,11 +64,31 @@ pub fn syntax_for(path: &str) -> &'static SyntaxReference {
         .unwrap_or_else(|| set.find_syntax_plain_text())
 }
 
-/// The CSS classes given to each distinct style, shared by the whole page.
+/// A style, as the color and font style that tell styles apart.
+type StyleKey = (u8, u8, u8, u8);
+
+/// The CSS class given to each distinct style, numbered for the life of rukiew, so that files
+/// highlighted side by side on different threads agree on them.
+#[derive(Default)]
+struct AllClasses {
+    ids: HashMap<StyleKey, usize>,
+    /// The CSS defining every class handed out.
+    css: String,
+}
+
+static ALL_CLASSES: LazyLock<Mutex<AllClasses>> = LazyLock::new(Default::default);
+
+/// The CSS defining every class handed out so far, so for every line highlighted before.
+pub fn css() -> String {
+    ALL_CLASSES.lock().unwrap().css.clone()
+}
+
+/// The CSS classes of styles, as handed out to the lines of one file.
+/// Remembers the classes it was handed, so the shared numbering is only consulted for a style's
+/// first appearance in the file.
 #[derive(Default)]
 pub struct Classes {
-    ids: HashMap<(u8, u8, u8, u8), usize>,
-    css: String,
+    known: HashMap<StyleKey, usize>,
 }
 
 impl Classes {
@@ -53,29 +96,27 @@ impl Classes {
         let c = style.foreground;
         let font = style.font_style;
         let key = (c.r, c.g, c.b, font.bits());
-        let next = self.ids.len();
-        *self.ids.entry(key).or_insert_with(|| {
-            use std::fmt::Write;
-            write!(
-                self.css,
-                ".c{next}{{color:#{:02x}{:02x}{:02x}",
-                c.r, c.g, c.b
-            )
-            .unwrap();
-            if font.contains(FontStyle::BOLD) {
-                self.css.push_str(";font-weight:bold");
-            }
-            if font.contains(FontStyle::ITALIC) {
-                self.css.push_str(";font-style:italic");
-            }
-            self.css.push_str("}\n");
-            next
+        *self.known.entry(key).or_insert_with(|| {
+            let all = &mut *ALL_CLASSES.lock().unwrap();
+            let next = all.ids.len();
+            *all.ids.entry(key).or_insert_with(|| {
+                use std::fmt::Write;
+                write!(
+                    all.css,
+                    ".c{next}{{color:#{:02x}{:02x}{:02x}",
+                    c.r, c.g, c.b
+                )
+                .unwrap();
+                if font.contains(FontStyle::BOLD) {
+                    all.css.push_str(";font-weight:bold");
+                }
+                if font.contains(FontStyle::ITALIC) {
+                    all.css.push_str(";font-style:italic");
+                }
+                all.css.push_str("}\n");
+                next
+            })
         })
-    }
-
-    /// The CSS defining every class handed out.
-    pub fn css(&self) -> &str {
-        &self.css
     }
 }
 
