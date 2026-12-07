@@ -16,8 +16,6 @@
     * performance is important here and smooth scrolling is expected.
     * real estate is precious, keep this area fairly tight
     * each file is headed by its file path
-      followed by the number of lines it adds and removes, as `+12 -3`.
-      These count the lines of a plain line diff of the whole file, as `git diff --numstat` does, not the rows shown.
   * module item display
     * Basic look of syntax should be like github - syntax highlighting + background color indicates added/removed
     * no line numbers, it would get in the way of the structural diffing
@@ -395,6 +393,7 @@ Pages:
     * A merged PR has no feedback box, a purple Merged badge stands in place of its buttons.
       Merging from the page replaces the feedback box the same way, without reloading.
     * The total lines the PR adds and removes are shown at the right of the row of buttons, or of the Merged badge, lined up with the edge of the feedback box.
+      They count the lines of a plain line diff of each whole file, as `git diff --numstat` does, not the rows shown.
   * The left pane lists the CI checks of the PR's latest commit between the PR's details and the tree of changes, each linking to its details and marked as passed, failed, running or skipped.
     Until GitHub answers with them, the list says they are loading.
     The list refreshes itself without reloading the page: every 15 seconds while a check is running, otherwise every minute while the PR is open, and never while the tab is hidden.
