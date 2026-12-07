@@ -994,11 +994,8 @@ async fn repo_page(github: &github::Github, repo: &RepoId) -> Result<Page> {
     );
     let mut page = Page::new(&repo.full(), Some(repo));
     page.repo_active = true;
-    page.heading = format!(
-        r#"<b>{}</b><div class="note">{}</div>"#,
-        escape(&repo.full()),
-        escape(&dir.display().to_string())
-    );
+    // the left pane only has the tabs and the repo list, so the list stays put when moving
+    // between the home page and repo pages
     let mut main = String::new();
 
     main.push_str(r#"<section class="prs"><h2>Pull requests</h2>"#);

@@ -54,6 +54,20 @@ document.getElementById("tree").addEventListener("click", (event) => {
   }
 });
 
+// When the repo being viewed is out of view in the left pane's repo list, scroll the pane to
+// show it as the first entry, or as near the top as the pane can scroll.
+{
+  const nav = document.getElementById("tree");
+  const active = nav.querySelector("li.repo.active");
+  if (active) {
+    const pane = nav.getBoundingClientRect();
+    const entry = active.getBoundingClientRect();
+    if (entry.top < pane.top || entry.bottom > pane.bottom) {
+      nav.scrollTop += entry.top - pane.top;
+    }
+  }
+}
+
 if (location.hash) {
   jumpTo(location.hash.slice(1));
 }
