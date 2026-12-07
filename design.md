@@ -372,7 +372,8 @@ Pages:
 * `/repo/<owner>/<name>` lists a registered repo's 10 most recently updated open or merged PRs, followed by its local branches.
 * Lists of PRs only fetch the 10 PRs they show, most recently updated first. A "Show more" button below a list fetches the next 10 and appends them, until there are no more.
 * Every listed PR has a dot to its left showing its status, the first that applies of:
-  merged (purple), draft (gray), CI failing on its head commit (red), approved (green), anything else (white with a black outline).
+  merged (purple), draft (white with a dashed black outline), CI failing on its head commit (red), approved (green), anything else (gray).
+  Every dot has a black outline.
 * `/repo/<owner>/<name>/pr/<number>` reviews a PR, diffing the merge base of the PR and its base branch against the PR's head, the same diff GitHub shows.
   * The PR's commits are fetched into the registered clone if they are not already there.
     No local refs are created and the working tree is not touched, so the PR does not need to be checked out.
