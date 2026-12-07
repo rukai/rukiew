@@ -460,7 +460,7 @@ a.pr:hover {
 }
 .dot.s-approved circle { fill: #1a7f37; }
 .dot.s-failing circle { fill: #e5534b; }
-.dot.s-merged circle { fill: #8250df; }
+.dot.s-merged circle { fill: #a371f7; }
 
 a.pr .num {
   color: var(--muted);
