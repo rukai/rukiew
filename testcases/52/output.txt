@@ -1,0 +1,1 @@
+>>> an added or removed blank line between statements is kept with context, the rest of the function is elided
