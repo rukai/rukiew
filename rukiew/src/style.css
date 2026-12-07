@@ -38,6 +38,10 @@
   /* the mark reviewed buttons, between muted and body text */
   --rv-text: color-mix(in srgb, var(--muted), var(--fg));
   --rv-border: color-mix(in srgb, var(--border), var(--muted));
+  /* the fill and border of buttons with colored text, such as approve and reject */
+  --outline-bg: var(--bg);
+  --red-outline: var(--red);
+  --green-outline: var(--green);
 }
 
 /* follows the browser's setting, there is deliberately no way to override it */
@@ -76,6 +80,10 @@
     --dot-other: #656c76;
     --dot-failing: #da3633;
     --dot-merged: #8957e5;
+    /* a colored outline glows on the dark background, so the color is left to the text */
+    --outline-bg: var(--pane);
+    --red-outline: var(--border);
+    --green-outline: var(--border);
   }
 }
 
@@ -720,11 +728,11 @@ form.feedback button {
 form.feedback button:hover { background: var(--hover); }
 form.feedback button.close { border-color: var(--red-fill); background: var(--red-fill); color: #fff; }
 form.feedback button.close:hover { background: var(--red-fill-hover); }
-form.feedback button.reject { border-color: var(--red); color: var(--red); background: var(--bg); }
+form.feedback button.reject { border-color: var(--red-outline); color: var(--red); background: var(--outline-bg); }
 form.feedback button.reject:hover { background: var(--red-fill); color: #fff; }
-form.feedback button.approve { border-color: var(--green); color: var(--green); background: var(--bg); }
+form.feedback button.approve { border-color: var(--green-outline); color: var(--green); background: var(--outline-bg); }
 form.feedback button.approve:hover { background: var(--green-fill); color: #fff; }
-form.feedback button.update { border-color: var(--green); color: var(--green); background: var(--bg); }
+form.feedback button.update { border-color: var(--green-outline); color: var(--green); background: var(--outline-bg); }
 form.feedback button.update:hover { background: var(--green-fill); color: #fff; }
 form.feedback button.merge { border-color: var(--merge); background: var(--merge); color: #fff; }
 form.feedback button.merge:hover { border-color: var(--merge-hover); background: var(--merge-hover); }
