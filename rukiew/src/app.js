@@ -191,6 +191,7 @@ const actionDone = {
   comment: "Feedback sent",
   approve: "Approved ✓",
   merge: "Merged ✓",
+  "update-branch": "Branch updated ✓",
 };
 const actionConfirm = {
   close: "Close this pull request without merging?",
@@ -230,8 +231,17 @@ document.addEventListener("click", async (event) => {
     if (!response.ok) {
       throw new Error(await response.text());
     }
-    textarea.value = "";
     outcome.textContent = actionDone[action];
+    if (action === "update-branch") {
+      // only the base branch was merged in, so what was reviewed is still what would be merged:
+      // review the new head rather than tell the user new commits were pushed
+      const { head } = await response.json();
+      form.dataset.head = head;
+      button.hidden = true;
+      document.dispatchEvent(new CustomEvent("rukiew:head", { detail: head }));
+    } else {
+      textarea.value = "";
+    }
     outcome.classList.add("done");
     if (action === "merge") {
       // nothing more can be done to a merged pull request: shown as a merged one is, see `pr_top`
@@ -261,7 +271,8 @@ document.addEventListener("click", async (event) => {
 // Keeps a pull request's CI checks up to date, see `checks_box` in pages.rs.
 // The page is sent before GitHub answers with the checks, they follow at its end, see `checks_data`.
 // The checks are always those of the latest commit, which may be newer than the reviewed one:
-// then the user is told to refresh. Polls faster while a check is running, and not at all
+// then the user is told to refresh. Also shows the feedback box's "Update branch" button while
+// the reviewed commit is behind its base branch. Polls faster while a check is running, and not at all
 // while the tab is hidden or once the pull request is closed with no check running.
 const checksBox = document.getElementById("checks");
 if (checksBox) {
@@ -280,7 +291,12 @@ if (checksBox) {
   const show = (update) => {
     state = update;
     checksBox.innerHTML = update.html;
-    document.getElementById("new-commits").hidden = update.head === checksBox.dataset.head;
+    const current = update.head === checksBox.dataset.head;
+    document.getElementById("new-commits").hidden = current;
+    const updateBranch = document.querySelector("form.feedback button.update");
+    if (updateBranch) {
+      updateBranch.hidden = !(current && update.canUpdateBranch);
+    }
   };
 
   const poll = async () => {
@@ -294,6 +310,12 @@ if (checksBox) {
     }
     schedule();
   };
+
+  // the branch was updated from the feedback box, the page now reviews its new head
+  document.addEventListener("rukiew:head", (event) => {
+    checksBox.dataset.head = event.detail;
+    poll();
+  });
 
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
