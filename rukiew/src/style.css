@@ -42,6 +42,8 @@
   --outline-bg: var(--bg);
   --red-outline: var(--red);
   --green-outline: var(--green);
+  /* the main review area */
+  --review-bg: var(--bg);
 }
 
 /* follows the browser's setting, there is deliberately no way to override it */
@@ -84,6 +86,8 @@
     --outline-bg: var(--pane);
     --red-outline: var(--border);
     --green-outline: var(--border);
+    /* a little darker than the panes around it */
+    --review-bg: #090c10;
   }
 }
 
@@ -281,6 +285,7 @@ main {
   flex: 1;
   min-width: 0;
   overflow: auto;
+  background: var(--review-bg);
   /* no top padding: sticky file headers stick inside the padding, leaving a gap above them */
   padding: 0 16px;
 }
