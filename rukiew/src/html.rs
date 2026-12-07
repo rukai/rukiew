@@ -122,8 +122,6 @@ struct FileParts {
     change: &'static str,
     /// The escaped path.
     path: String,
-    /// The lines the file adds and removes, see [`line_counts`].
-    lines: String,
     /// The id of a Rust file's `mod` block.
     module_id: Option<String>,
     /// Above the units: the `mod` line, or the error of a file that failed to parse.
@@ -174,12 +172,11 @@ impl FileParts {
             );
         }
         format!(
-            r#"<section class="file" id="{id}{suffix}" data-file="{index}" data-units="{markable}"{hidden}><h2 class="{change}">{path}{lines}{mark_file}</h2><div class="code"><div class="lines">{inner}</div></div></section>"#,
+            r#"<section class="file" id="{id}{suffix}" data-file="{index}" data-units="{markable}"{hidden}><h2 class="{change}">{path}{mark_file}</h2><div class="code"><div class="lines">{inner}</div></div></section>"#,
             id = self.id,
             index = self.index,
             change = self.change,
             path = self.path,
-            lines = self.lines,
         )
     }
 }
@@ -315,7 +312,6 @@ impl Renderer<'_> {
             id: id.clone(),
             change,
             path: path.clone(),
-            lines: line_counts(file.lines),
             module_id: None,
             header: String::new(),
             units: Vec::new(),
