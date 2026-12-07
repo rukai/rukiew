@@ -275,6 +275,7 @@ pub fn diff(repo_name: &str, old: &Revision, new: &Revision) -> Review {
                 header,
                 scope,
             }),
+            lines: LineCounts::default(),
         });
     }
 
@@ -300,6 +301,7 @@ pub fn diff(repo_name: &str, old: &Revision, new: &Revision) -> Review {
                 message,
                 rows: textdiff::diff(&o, &n),
             },
+            lines: LineCounts::default(),
         });
     }
 
@@ -326,10 +328,18 @@ pub fn diff(repo_name: &str, old: &Revision, new: &Revision) -> Review {
             path: path.to_owned(),
             change: file_change(old, new, path),
             content: FileContent::Text(rows),
+            lines: LineCounts::default(),
         });
     }
 
     files.sort_by(|a, b| a.path.cmp(&b.path));
+    for file in &mut files {
+        let _span = tracing::info_span!("diff: count lines", file = file.path).entered();
+        file.lines = textdiff::line_counts(
+            old.get(&file.path).unwrap_or_default(),
+            new.get(&file.path).unwrap_or_default(),
+        );
+    }
     Review { files }
 }
 

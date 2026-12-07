@@ -195,6 +195,11 @@ nav a.del { color: #cf222e; }
   font-weight: normal;
 }
 
+/* lines added and removed, such as `+12 -3` */
+.counts { font-weight: normal; white-space: nowrap; }
+.counts .add { color: #1a7f37; }
+.counts .del { color: #cf222e; }
+
 /* main review area */
 
 main {
@@ -249,6 +254,8 @@ section.file > h2:has(button.rv-file) {
   align-items: center;
   gap: 4px;
 }
+
+section.file > h2 > .counts { margin-left: 8px; }
 
 section.file > h2.add::after { content: " added"; color: #1a7f37; font-weight: normal; }
 section.file > h2.del::after { content: " removed"; color: #cf222e; font-weight: normal; }
@@ -650,6 +657,28 @@ form.feedback button.approve:hover { background: #1a7f37; color: #fff; }
 form.feedback button.merge { border-color: #1a7f37; background: #1f883d; color: #fff; }
 form.feedback button.merge:hover { background: #1a7f37; }
 form.feedback button:disabled { opacity: 0.5; cursor: default; }
+
+/* at the right edge of the feedback box, after any outcome */
+form.feedback .counts, .merged-row .counts { margin-left: auto; }
+
+/* a merged PR's row in place of the feedback box's buttons */
+.merged-row {
+  display: flex;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.merged-row .merged {
+  padding: 4px 12px;
+  border: 1px solid #8250df;
+  border-radius: 6px;
+  background: #8250df;
+  color: #fff;
+  font-weight: 600;
+}
+
+/* the lines a branch adds and removes, at the top of its review */
+.total { margin-bottom: 12px; }
 
 .outcome { color: var(--muted); }
 .outcome.done { color: #1a7f37; }

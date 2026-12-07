@@ -518,6 +518,8 @@ struct Page {
     css: String,
     /// The review shown, sent back when a unit is marked as reviewed, see [`state::review_target`].
     target: Option<String>,
+    /// The lines added and removed by the review shown.
+    lines: rukiew_core::LineCounts,
 }
 
 impl Page {
@@ -531,6 +533,7 @@ impl Page {
             main: String::new(),
             css: String::new(),
             target: None,
+            lines: rukiew_core::LineCounts::default(),
         }
     }
 
@@ -684,7 +687,7 @@ async fn pull_request_page(
     })
     .await?;
     page.checks = checks_box(repo, &pr);
-    page.main = format!("{}{}", pr_top(repo, &pr), page.main);
+    page.main = format!("{}{}", pr_top(repo, &pr, page.lines), page.main);
     Ok(Some(page))
 }
 
@@ -726,7 +729,7 @@ async fn branch_page(repo: &RepoId, name: String) -> Result<Page> {
             escape(base.get(..10).unwrap_or(&base)),
             escape(&branch.name),
         );
-        Ok(review_page(
+        let mut page = review_page(
             &state,
             &repo,
             &dir,
@@ -735,7 +738,13 @@ async fn branch_page(repo: &RepoId, name: String) -> Result<Page> {
             heading,
             &old,
             &new,
-        ))
+        );
+        page.main = format!(
+            r#"<div class="total">{}</div>{}"#,
+            html::line_counts(page.lines),
+            page.main
+        );
+        Ok(page)
     })
     .await
 }
@@ -1068,18 +1077,21 @@ fn checks(checks: &[github::Check]) -> String {
 
 /// The top of a pull request's review page: its description, and unless it is merged,
 /// a feedback box with buttons to act on it.
-fn pr_top(repo: &RepoId, pr: &github::PullRequest) -> String {
+/// The review's total `lines` added and removed are shown next to the buttons.
+fn pr_top(repo: &RepoId, pr: &github::PullRequest, lines: rukiew_core::LineCounts) -> String {
     let description = if pr.body_html.trim().is_empty() {
         r#"<p class="empty">No description provided.</p>"#
     } else {
         // rendered and sanitized by GitHub, and the page runs no scripts but rukiew's own
         &pr.body_html
     };
+    let lines = html::line_counts(lines);
     let feedback = if pr.is_merged() {
-        String::new()
+        // in place of the buttons, so the total is where it is on an open PR
+        format!(r#"<div class="merged-row"><span class="merged">Merged</span>{lines}</div>"#)
     } else {
         format!(
-            r#"<form class="feedback" data-url="{}/pr/{}/action" data-head="{}"><textarea name="feedback" rows="3" placeholder="Feedback"></textarea><div class="buttons"><button type="button" class="close" data-action="close">Close</button><button type="button" class="reject" data-action="request-changes">Reject</button><button type="button" data-action="comment">Feedback</button><button type="button" class="approve" data-action="approve">Approve</button><button type="button" class="merge" data-action="merge">Merge</button><span class="outcome"></span></div></form>"#,
+            r#"<form class="feedback" data-url="{}/pr/{}/action" data-head="{}"><textarea name="feedback" rows="3" placeholder="Feedback"></textarea><div class="buttons"><button type="button" class="close" data-action="close">Close</button><button type="button" class="reject" data-action="request-changes">Reject</button><button type="button" data-action="comment">Feedback</button><button type="button" class="approve" data-action="approve">Approve</button><button type="button" class="merge" data-action="merge">Merge</button><span class="outcome"></span>{lines}</div></form>"#,
             repo.href(),
             pr.number,
             escape(&pr.head_ref_oid),
@@ -1178,6 +1190,7 @@ fn review_page(
     let mut page = Page::new(&title, Some(repo));
     page.target = Some(target);
     page.heading = heading;
+    page.lines = rendered.lines;
     page.tree = rendered.tree;
     page.css = rendered.css;
     page.main = if review.files.is_empty() {

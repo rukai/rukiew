@@ -1,7 +1,7 @@
 //! A plain line based diff, for non-Rust files and files that fail to parse.
 
 use crate::lcs::{Tie, lcs};
-use crate::model::{Elision, Hidden, Line, Row, Span, SpanKind};
+use crate::model::{Elision, Hidden, Line, LineCounts, Row, Span, SpanKind};
 
 const CONTEXT: usize = 3;
 
@@ -19,6 +19,24 @@ fn row(text: &str, kind: SpanKind) -> Row {
             text: trimmed.to_owned(),
         }],
     })
+}
+
+/// The lines added and removed between two versions of a file, compared exactly, unlike [`diff`],
+/// which ignores trailing whitespace.
+pub fn line_counts(old: &[u8], new: &[u8]) -> LineCounts {
+    fn lines(text: &[u8]) -> Vec<&[u8]> {
+        let text = text.strip_suffix(b"\n").unwrap_or(text);
+        if text.is_empty() {
+            return Vec::new();
+        }
+        text.split(|b| *b == b'\n').collect()
+    }
+    let (ol, nl) = (lines(old), lines(new));
+    let kept = lcs(&ol, &nl, |a, b| a == b, Tie::SkipOld).len();
+    LineCounts {
+        added: nl.len() - kept,
+        removed: ol.len() - kept,
+    }
 }
 
 pub fn diff(old: &str, new: &str) -> Vec<Row> {
@@ -87,4 +105,26 @@ pub fn diff(old: &str, new: &str) -> Vec<Row> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn counts(old: &str, new: &str) -> (usize, usize) {
+        let c = line_counts(old.as_bytes(), new.as_bytes());
+        (c.added, c.removed)
+    }
+
+    #[test]
+    fn counts_lines_added_and_removed() {
+        assert_eq!(counts("", ""), (0, 0));
+        assert_eq!(counts("", "a\nb\n"), (2, 0));
+        assert_eq!(counts("a\nb", ""), (0, 2));
+        assert_eq!(counts("a\nb\nc\n", "a\nx\nc\nd\n"), (2, 1));
+        // a changed line is one removed and one added, trailing whitespace included
+        assert_eq!(counts("a \n", "a\n"), (1, 1));
+        // a blank line is a line
+        assert_eq!(counts("a\n", "a\n\n"), (1, 0));
+    }
 }
