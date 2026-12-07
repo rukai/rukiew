@@ -16,7 +16,9 @@ use std::fmt::Write;
 
 use rukiew_core::*;
 
-use crate::highlight::{Classes, Highlighter, syntax_for};
+use rayon::prelude::*;
+
+use crate::highlight::{self, Classes, Highlighter, syntax_for};
 
 /// Indentation of a module's contents within its `mod` block, the same as the textual format.
 const BASE: usize = 4;
@@ -33,28 +35,43 @@ pub struct Page {
 /// Render a review. `reviewed` maps the key of each unit marked as reviewed to the hash it had
 /// when it was marked. A unit whose hash has since changed is no longer reviewed.
 #[tracing::instrument(name = "render: html", skip_all)]
+///
+/// Files are rendered side by side on every core, most of the time goes to syntax highlighting.
 pub fn render(review: &Review, reviewed: &BTreeMap<String, String>) -> Page {
-    let mut r = Renderer {
-        main: String::new(),
-        tree: String::new(),
-        classes: Classes::default(),
-        hl: Highlighter::new(syntax_for("")),
-        next_id: 0,
-        hidden: 0,
-        item_depth: 0,
-        reviewed,
-        unit: None,
-        next_unit: 0,
-    };
+    let parent = tracing::Span::current();
+    let files: Vec<(FileParts, String)> = review
+        .files
+        .par_iter()
+        .enumerate()
+        .map(|(index, file)| {
+            let _span =
+                tracing::info_span!(parent: &parent, "render: file", file = file.path).entered();
+            let mut r = Renderer {
+                main: String::new(),
+                tree: String::new(),
+                classes: Classes::default(),
+                hl: Highlighter::new(syntax_for(&file.path)),
+                file: index,
+                next_id: 0,
+                hidden: 0,
+                item_depth: 0,
+                reviewed,
+                unit: None,
+                next_unit: 0,
+            };
+            let parts = r.file(file, index);
+            (parts, r.tree)
+        })
+        .collect();
     let mut main = String::new();
     let mut below = String::new();
+    let mut tree = String::new();
     let mut any_reviewed = false;
-    for (index, file) in review.files.iter().enumerate() {
-        let parts =
-            tracing::info_span!("render: file", file = file.path).in_scope(|| r.file(file, index));
+    for (parts, file_tree) in files {
         any_reviewed |= parts.units.iter().any(|u| u.reviewed);
         main.push_str(&parts.html(false));
         below.push_str(&parts.html(true));
+        tree.push_str(&file_tree);
     }
     let hidden = if any_reviewed { "" } else { " hidden" };
     write!(
@@ -63,9 +80,10 @@ pub fn render(review: &Review, reviewed: &BTreeMap<String, String>) -> Page {
     )
     .unwrap();
     Page {
-        tree: r.tree,
+        tree,
         main,
-        css: r.classes.css().to_owned(),
+        // after every file is highlighted, so every class they use is defined
+        css: highlight::css(),
     }
 }
 
@@ -227,11 +245,14 @@ fn change_class(kind: SpanKind) -> &'static str {
     }
 }
 
+/// Renders one file.
 struct Renderer<'a> {
     main: String,
     tree: String,
     classes: Classes,
     hl: Highlighter,
+    /// The index of the file, part of every element id so ids are unique across files.
+    file: usize,
     next_id: usize,
     /// Above zero while rendering the contents of a `…`, which is not listed in the tree.
     hidden: usize,
@@ -240,14 +261,14 @@ struct Renderer<'a> {
     reviewed: &'a BTreeMap<String, String>,
     /// The escaped key of the unit being rendered and whether it is reviewed, for its tree entries.
     unit: Option<(String, bool)>,
-    /// Numbers the units in page order, so the script can put a moved unit back in its place.
+    /// Numbers the units of the file in order, so the script can put a moved unit back in its place.
     next_unit: usize,
 }
 
 impl Renderer<'_> {
     fn id(&mut self) -> String {
         self.next_id += 1;
-        format!("n{}", self.next_id)
+        format!("n{}-{}", self.file, self.next_id)
     }
 
     fn tree(&mut self, html: &str) {
@@ -265,7 +286,6 @@ impl Renderer<'_> {
 
     fn file(&mut self, file: &FileDiff, index: usize) -> FileParts {
         let id = self.id();
-        self.hl = Highlighter::new(syntax_for(&file.path));
         let change = match file.change {
             FileChange::Added => "add",
             FileChange::Removed => "del",
@@ -822,7 +842,7 @@ mod tests {
         assert_eq!(keys(below), [a.0.clone(), notes.0.clone()]);
         // notes.txt is all reviewed, so only its copy below the separator is shown
         assert!(above.contains(r#"data-file="1" data-units="1" hidden>"#));
-        assert!(below.contains(r#"id="n1-r" data-file="0" data-units="2">"#));
+        assert!(below.contains(r#"id="n0-1-r" data-file="0" data-units="2">"#));
         assert!(
             page.tree
                 .contains(r#"class="file reviewed" data-key="notes.txt""#)
