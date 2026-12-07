@@ -248,16 +248,14 @@ document.addEventListener("click", async (event) => {
 });
 
 // Keeps a pull request's CI checks up to date, see `checks_box` in pages.rs.
+// The page is sent before GitHub answers with the checks, they follow at its end, see `checks_data`.
 // The checks are always those of the latest commit, which may be newer than the reviewed one:
 // then the user is told to refresh. Polls faster while a check is running, and not at all
 // while the tab is hidden or once the pull request is closed with no check running.
 const checksBox = document.getElementById("checks");
 if (checksBox) {
-  let state = {
-    head: checksBox.dataset.head,
-    open: checksBox.dataset.open === "true",
-    pending: checksBox.dataset.pending === "true",
-  };
+  // until the checks at the end of the page arrive
+  let state = { open: true, pending: false };
   let timer = null;
 
   const schedule = () => {
@@ -268,13 +266,17 @@ if (checksBox) {
     timer = setTimeout(poll, state.pending ? 15000 : 60000);
   };
 
+  const show = (update) => {
+    state = update;
+    checksBox.innerHTML = update.html;
+    document.getElementById("new-commits").hidden = update.head === checksBox.dataset.head;
+  };
+
   const poll = async () => {
     try {
       const response = await fetch(checksBox.dataset.url);
       if (response.ok) {
-        state = await response.json();
-        checksBox.innerHTML = state.html;
-        document.getElementById("new-commits").hidden = state.head === checksBox.dataset.head;
+        show(await response.json());
       }
     } catch {
       // offline or rukiew stopped, try again later
@@ -289,5 +291,24 @@ if (checksBox) {
       poll();
     }
   });
-  schedule();
+
+  // the end of the page has arrived
+  const loaded = () => {
+    const data = document.getElementById("checks-data");
+    const update = data ? JSON.parse(data.textContent) : { error: "the page ended early" };
+    if (update.error) {
+      const failure = document.createElement("div");
+      failure.className = "failure";
+      failure.textContent = `Failed to load the CI checks: ${update.error}`;
+      checksBox.replaceChildren(failure);
+    } else {
+      show(update);
+    }
+    schedule();
+  };
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", loaded);
+  } else {
+    loaded();
+  }
 }

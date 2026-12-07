@@ -387,12 +387,17 @@ Pages:
       Merge uses the merge method GitHub offers the user first on the repo, and is refused when commits were pushed after the page loaded, so only what was reviewed is merged.
     * A merged PR has no feedback box.
   * The left pane lists the CI checks of the PR's latest commit between the PR's details and the tree of changes, each linking to its details and marked as passed, failed, running or skipped.
+    Until GitHub answers with them, the list says they are loading.
     The list refreshes itself without reloading the page: every 15 seconds while a check is running, otherwise every minute while the PR is open, and never while the tab is hidden.
     The checks are always those of the latest commit, so when commits are pushed after the page loaded, a notice at the top of the page says so and offers to refresh to review them.
   * Descriptions are written by anyone, so pages only run scripts served by rukiew itself, enforced with a Content-Security-Policy.
 * `/repo/<owner>/<name>/branch/<branch>` reviews a local branch against the merge base with main/master.
   The checked out branch includes uncommitted changes.
 * A review page's left pane is headed by `Home | <repo name>` links, with `<repo name>` highlighted as on the repo's own page.
+* Pages are shown as soon as they can be, without waiting on GitHub for what can come later:
+  * `/` and `/repo/<owner>/<name>` show their left pane at once, and their main area, which waits on GitHub, once it is ready.
+  * A PR's review page is shown once its diff is done, and its CI checks once GitHub answers, as fetching them is slow for GitHub.
+    The checks are fetched side by side with the diff, so they are usually there by the time the diff is.
 
 Reviewing needs a local clone, so rukiew must be told where each repo's clone is:
 

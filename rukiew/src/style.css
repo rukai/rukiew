@@ -81,6 +81,10 @@ nav ul.checks {
   padding: 6px 6px;
 }
 
+#checks > .loading, #checks > .failure {
+  margin: 6px 12px;
+}
+
 nav ul.checks li {
   display: flex;
   align-items: center;
@@ -210,6 +214,11 @@ main::before {
 
 .empty {
   color: var(--muted);
+}
+
+/* shown in place of what is still being sent, see `LOADING` in pages.rs */
+.loading:not(:last-child) {
+  display: none;
 }
 
 section.file {
