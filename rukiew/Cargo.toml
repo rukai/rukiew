@@ -10,8 +10,8 @@ rukiew-core.workspace = true
 anyhow.workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "query", "tokio"] }
 clap.workspace = true
+futures-util = { version = "0.3", default-features = false }
 open = "5"
-# talks to the GitHub API directly, faster than going through `gh` for every query
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

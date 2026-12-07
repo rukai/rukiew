@@ -22,26 +22,41 @@
 //! The pages' script is served from `/app.js`, as the pages only run scripts served by rukiew, see `main.rs`.
 //! Every page is recomputed on load, so refreshing picks up new changes.
 //!
+//! Pages are sent in parts, so what is ready is shown without waiting on GitHub for the rest:
+//! the home and repo pages send their left pane at once and their main area once it is ready,
+//! and a pull request's review page is sent once its diff is done, with its CI checks following
+//! at the end of the page once GitHub answers, see [`Page::stream_main`] and [`Page::stream_end`].
+//!
 //! Requests are handled concurrently. Waiting on `gh` and `git` is async, while diffing and
 //! rendering, which keep a thread busy, run on tokio's blocking threads, see [`blocking`].
 
+use std::convert::Infallible;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use axum::Router;
+use axum::body::Body;
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use futures_util::StreamExt;
 use serde::Deserialize;
+use tracing::Instrument;
 
 use crate::html::escape;
 use crate::{github, html, state};
 
 const STYLE: &str = include_str!("style.css");
 const SCRIPT: &str = include_str!("app.js");
+/// Loads the pages' script, placed at the end of what is sent first, so the page can be used
+/// without waiting for the rest, see [`Page`].
+const SCRIPT_TAG: &str = "<script src=\"/app.js\"></script>\n";
+const END: &str = "</body>\n</html>\n";
+/// Shown in place of what is still being sent, hidden by style.css once anything follows it.
+const LOADING: &str = r#"<p class="empty loading">Loading…</p>"#;
 
 /// What every request shares, kept for the life of rukiew.
 pub struct App {
@@ -342,6 +357,11 @@ async fn respond(repo: Option<&RepoId>, page: Result<Page>) -> Reply {
 /// The page saying what failed, with a button to unregister a broken clone.
 async fn failure(repo: Option<&RepoId>, e: anyhow::Error) -> Reply {
     let page = Page::new("rukiew failed", repo);
+    Reply::page(500, page.with_main(&failure_main(e).await))
+}
+
+/// The main area of [`failure`].
+async fn failure_main(e: anyhow::Error) -> String {
     let mut main = format!(
         r#"<div class="failure">rukiew failed: {}</div>"#,
         escape(&format!("{e:#}"))
@@ -361,11 +381,17 @@ async fn failure(repo: Option<&RepoId>, e: anyhow::Error) -> Reply {
             .unwrap();
         }
     }
-    Reply::page(500, page.with_main(&main))
+    main
 }
 
-async fn home(State(app): State<Arc<App>>) -> Reply {
-    respond(None, home_page(&app.github).await).await
+async fn home(State(app): State<Arc<App>>) -> Response {
+    let state = match state::load() {
+        Ok(state) => state,
+        Err(e) => return failure(None, e).await.into_response(),
+    };
+    let mut page = Page::new("Home", None);
+    page.tree = repo_tree(&state, None);
+    page.stream_main(async move { home_main(&app.github, &state).await })
 }
 
 /// The next page of a list of the user's pull requests on the home page.
@@ -422,18 +448,52 @@ fn more_reply(base: &str, result: Result<(Vec<String>, Option<String>)>) -> Repl
 async fn repo(
     State(app): State<Arc<App>>,
     UrlPath(params): UrlPath<Params>,
-) -> Result<Reply, Reply> {
+) -> Result<Response, Reply> {
     let repo = params.repo()?;
-    Ok(respond(Some(&repo), repo_page(&app.github, &repo).await).await)
+    let state = match state::load() {
+        Ok(state) => state,
+        Err(e) => return Ok(failure(Some(&repo), e).await.into_response()),
+    };
+    let mut page = Page::new(&repo.full(), Some(&repo));
+    // the left pane only has the tabs and the repo list, so the list stays put when moving
+    // between the home page and repo pages
+    page.tree = repo_tree(&state, Some(&repo));
+    Ok(page.stream_main(async move {
+        match repo_main(&app.github, &state, &repo).await {
+            Ok(main) => main,
+            Err(e) => failure_main(e).await,
+        }
+    }))
 }
 
 async fn pull_request(
     State(app): State<Arc<App>>,
     UrlPath(params): UrlPath<Params>,
-) -> Result<Reply, Reply> {
+) -> Result<Response, Reply> {
     let (repo, number) = params.pull_request()?;
-    let page = pull_request_page(&app.github, &repo, number).await;
-    Ok(respond(Some(&repo), page).await)
+    // slow for GitHub, so fetched side by side with diffing, and sent after the page if not done by then
+    let checks = {
+        let (app, full) = (app.clone(), repo.full());
+        tokio::spawn(
+            async move { app.github.checks(&full, number).await }
+                .instrument(tracing::Span::current()),
+        )
+    };
+    let page = match pull_request_page(&app.github, &repo, number).await {
+        Ok(Some(page)) => page,
+        Ok(None) => {
+            checks.abort();
+            return Ok(Reply::page(200, register_page(&repo).html()).into_response());
+        }
+        Err(e) => {
+            checks.abort();
+            return Ok(failure(Some(&repo), e).await.into_response());
+        }
+    };
+    Ok(page.stream_end(async move {
+        let checks = checks.await.map_err(anyhow::Error::from).and_then(|c| c);
+        checks_data(checks)
+    }))
 }
 
 async fn branch(UrlPath(params): UrlPath<Params>) -> Result<Reply, Reply> {
@@ -480,6 +540,46 @@ impl Page {
     }
 
     fn html(&self) -> String {
+        format!(
+            "{}{}{}</main>\n{SCRIPT_TAG}{END}",
+            self.pane(),
+            self.main_start(),
+            self.main
+        )
+    }
+
+    /// The page, sending everything but the main area at once, and the main area once `main`,
+    /// its contents, is ready.
+    fn stream_main(self, main: impl Future<Output = String> + Send + 'static) -> Response {
+        let first = format!("{}{SCRIPT_TAG}{}{LOADING}", self.pane(), self.main_start());
+        stream(
+            first,
+            async move { format!("{}</main>\n{END}", main.await) },
+        )
+    }
+
+    /// The page, sent at once, followed by `end` once it is ready: elements for the script to
+    /// move into place, as the script runs as soon as what is sent first is there.
+    fn stream_end(self, end: impl Future<Output = String> + Send + 'static) -> Response {
+        let first = format!(
+            "{}{}{}</main>\n{SCRIPT_TAG}",
+            self.pane(),
+            self.main_start(),
+            self.main
+        );
+        stream(first, async move { format!("{}{END}", end.await) })
+    }
+
+    /// The opening `<main>` tag.
+    fn main_start(&self) -> String {
+        match &self.target {
+            Some(t) => format!(r#"<main id="review" data-target="{}">"#, escape(t)),
+            None => r#"<main id="review">"#.to_owned(),
+        }
+    }
+
+    /// Everything before the main area: the head and the left pane.
+    fn pane(&self) -> String {
         let home_class = if self.repo.is_none() { "active" } else { "" };
         let mut tabs = format!(r#"<a href="/" class="{home_class}">Home</a>"#);
         if let Some(repo) = &self.repo {
@@ -493,10 +593,6 @@ impl Page {
             )
             .unwrap();
         }
-        let target = match &self.target {
-            Some(t) => format!(r#" data-target="{}""#, escape(t)),
-            None => String::new(),
-        };
         let heading = if self.heading.is_empty() {
             String::new()
         } else {
@@ -519,28 +615,42 @@ impl Page {
 {checks}
 <ul>{tree}</ul>
 </nav>
-<main id="review"{target}>{main}</main>
-<script src="/app.js"></script>
-</body>
-</html>
 "#,
             title = escape(&self.title),
             css = self.css,
             checks = self.checks,
             tree = self.tree,
-            main = self.main,
         )
     }
 }
 
+/// An HTML page sent in two parts: `first` at once, and `rest` once it is ready.
+fn stream(first: String, rest: impl Future<Output = String> + Send + 'static) -> Response {
+    // the request is traced until the whole page is sent
+    let rest = rest.instrument(tracing::Span::current());
+    let parts = futures_util::stream::once(async { Ok::<_, Infallible>(first) })
+        .chain(futures_util::stream::once(async { Ok(rest.await) }));
+    (
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        Body::from_stream(parts),
+    )
+        .into_response()
+}
+
+/// The review of a pull request, without its CI checks, see [`pull_request`].
+/// `None` if the repo is not registered.
 #[tracing::instrument(name = "page: pull request", skip_all)]
-async fn pull_request_page(github: &github::Github, repo: &RepoId, number: u64) -> Result<Page> {
+async fn pull_request_page(
+    github: &github::Github,
+    repo: &RepoId,
+    number: u64,
+) -> Result<Option<Page>> {
     let state = state::load()?;
     // the clone is checked while waiting on GitHub
     let full = repo.full();
     let (dir, pr) = tokio::join!(clone_of(&state, repo), github.view(&full, number));
     let Some(dir) = dir? else {
-        return Ok(register_page(repo));
+        return Ok(None);
     };
     let pr = pr?;
     let revisions = github::revisions(&dir, &repo.full(), &pr).await?;
@@ -575,7 +685,7 @@ async fn pull_request_page(github: &github::Github, repo: &RepoId, number: u64) 
     .await?;
     page.checks = checks_box(repo, &pr);
     page.main = format!("{}{}", pr_top(repo, &pr), page.main);
-    Ok(page)
+    Ok(Some(page))
 }
 
 /// Load every file tracked at a revision of the clone at `dir`, see [`rukiew_core::git::load_revision`].
@@ -679,20 +789,23 @@ async fn broken_registrations(state: &state::State, repo: &RepoId) -> Vec<String
 
 fn register_page(repo: &RepoId) -> Page {
     let mut page = Page::new(&repo.full(), Some(repo));
-    page.main = format!(
+    page.main = register_main(repo);
+    page
+}
+
+/// The main area of a page about a repo that is not registered.
+fn register_main(repo: &RepoId) -> String {
+    format!(
         r#"<section class="prs"><h2>{full} is not registered</h2><p>rukiew does not know where your local clone of <a href="https://github.com/{full}">{full}</a> is.
 Run this in the clone, then refresh this page:</p><pre class="command">rukiew --register</pre>
 <p class="note">If you have no clone yet: <code>git clone https://github.com/{full}.git</code></p></section>"#,
         full = escape(&repo.full()),
-    );
-    page
+    )
 }
 
+/// The main area of the home page.
 #[tracing::instrument(name = "page: home", skip_all)]
-async fn home_page(github: &github::Github) -> Result<Page> {
-    let state = state::load()?;
-    let state = &state;
-    let mut page = Page::new("Home", None);
+async fn home_main(github: &github::Github, state: &state::State) -> String {
     let mut main = String::new();
     let (authored, requested) = tokio::join!(
         github.mine(github::Mine::Authored, None),
@@ -712,10 +825,7 @@ async fn home_page(github: &github::Github) -> Result<Page> {
         requested,
         state,
     );
-
-    page.main = main;
-    page.tree = repo_tree(state, None);
-    Ok(page)
+    main
 }
 
 /// The left pane's list of registered repos, one entry per local clone, with `current`'s
@@ -868,18 +978,40 @@ fn pr_link(repo: &RepoId, pr: &github::PullRequest, prefix: &str, details: &str)
     )
 }
 
-/// The CI checks of a pull request in the left pane, kept up to date by the page's script from
-/// [`checks_update`]. `data-head` is the commit the page reviews, so the script can tell when newer
-/// commits are pushed.
+/// The CI checks of a pull request in the left pane, filled in by the page's script from
+/// [`checks_data`] at the end of the page, then kept up to date from [`checks_update`].
+/// `data-head` is the commit the page reviews, so the script can tell when newer commits are pushed.
 fn checks_box(repo: &RepoId, pr: &github::PullRequest) -> String {
     format!(
-        r#"<div id="checks" data-url="{}/pr/{}/checks" data-head="{}" data-open="{}" data-pending="{}">{}</div>"#,
+        r#"<div id="checks" data-url="{}/pr/{}/checks" data-head="{}"><p class="empty loading">Loading CI checks…</p></div>"#,
         repo.href(),
         pr.number,
         escape(&pr.head_ref_oid),
-        pr.is_open(),
-        any_pending(&pr.checks),
-        checks(&pr.checks),
+    )
+}
+
+/// What the page's script needs to show a pull request's latest commit and its CI checks.
+fn checks_json(head: &github::Head) -> serde_json::Value {
+    serde_json::json!({
+        "head": head.head_ref_oid,
+        "open": head.is_open(),
+        "pending": any_pending(&head.checks),
+        "html": checks(&head.checks),
+    })
+}
+
+/// The CI checks at the end of a pull request's review page, for the script to move into
+/// [`checks_box`]: [`checks_json`], or what failed as `error`.
+fn checks_data(checks: Result<github::Head>) -> String {
+    let json = match checks {
+        Ok(head) => checks_json(&head),
+        Err(e) => serde_json::json!({ "error": format!("{e:#}") }),
+    };
+    // `<` only appears within strings, escaped so nothing in them can end the element
+    format!(
+        r#"<script type="application/json" id="checks-data">{}</script>
+"#,
+        json.to_string().replace('<', "\\u003c")
     )
 }
 
@@ -895,18 +1027,10 @@ async fn checks_update(
 ) -> Result<Reply, Reply> {
     let (repo, number) = params.pull_request()?;
     Ok(match app.github.checks(&repo.full(), number).await {
-        Ok(head) => {
-            let json = serde_json::json!({
-                "head": head.head_ref_oid,
-                "open": head.is_open(),
-                "pending": any_pending(&head.checks),
-                "html": checks(&head.checks),
-            });
-            Reply {
-                content_type: "application/json",
-                ..Reply::page(200, json.to_string())
-            }
-        }
+        Ok(head) => Reply {
+            content_type: "application/json",
+            ..Reply::page(200, checks_json(&head).to_string())
+        },
         Err(e) => Reply::plain(500, format!("{e:#}")),
     })
 }
@@ -974,13 +1098,11 @@ fn updated(pr: &github::PullRequest) -> String {
     )
 }
 
+/// The main area of a repo's page.
 #[tracing::instrument(name = "page: repo", skip_all)]
-async fn repo_page(github: &github::Github, repo: &RepoId) -> Result<Page> {
-    let state = state::load()?;
-    let Some(dir) = clone_of(&state, repo).await? else {
-        let mut page = register_page(repo);
-        page.tree = repo_tree(&state, Some(repo));
-        return Ok(page);
+async fn repo_main(github: &github::Github, state: &state::State, repo: &RepoId) -> Result<String> {
+    let Some(dir) = clone_of(state, repo).await? else {
+        return Ok(register_main(repo));
     };
     let branch_dir = dir.clone();
     let full = repo.full();
@@ -988,9 +1110,6 @@ async fn repo_page(github: &github::Github, repo: &RepoId) -> Result<Page> {
         github.list(&full, None),
         blocking(move || Ok(rukiew_core::git::branches(&branch_dir)?)),
     );
-    let mut page = Page::new(&repo.full(), Some(repo));
-    // the left pane only has the tabs and the repo list, so the list stays put when moving
-    // between the home page and repo pages
     let mut main = String::new();
 
     main.push_str(r#"<section class="prs"><h2>Pull requests</h2>"#);
@@ -1033,9 +1152,7 @@ async fn repo_page(github: &github::Github, repo: &RepoId) -> Result<Page> {
     }
     list(&mut main, &items);
     main.push_str("</section>");
-    page.main = main;
-    page.tree = repo_tree(&state, Some(repo));
-    Ok(page)
+    Ok(main)
 }
 
 #[tracing::instrument(name = "page: review", skip_all)]

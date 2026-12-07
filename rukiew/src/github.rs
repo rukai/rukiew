@@ -30,8 +30,9 @@ fragment Pr on PullRequest {
 }
 "#;
 
-/// The fields of a pull request only fetched by [`Github::view`] and [`Github::checks`]. Fetching every check is too
-/// slow for a list of pull requests, GitHub times out.
+/// The CI checks of a pull request, only fetched by [`Github::checks`]. Fetching every check is too
+/// slow for a list of pull requests, GitHub times out, and slow enough that a review page is sent
+/// without waiting for them.
 const CHECK_FIELDS: &str = r#"
   checks: commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
     __typename
@@ -63,9 +64,6 @@ pub struct PullRequest {
     /// Whether CI is failing on the head commit.
     #[serde(rename = "commits", deserialize_with = "ci_failing")]
     ci_failing: bool,
-    /// The CI checks of the head commit. Only provided by [`Github::view`].
-    #[serde(default, deserialize_with = "head_checks")]
-    pub checks: Vec<Check>,
     /// The description, rendered and sanitized by GitHub. Only provided by [`Github::view`].
     #[serde(rename = "bodyHTML", default)]
     pub body_html: String,
@@ -105,10 +103,6 @@ pub enum Status {
 }
 
 impl PullRequest {
-    pub fn is_open(&self) -> bool {
-        self.state == PrState::Open
-    }
-
     pub fn is_merged(&self) -> bool {
         self.state == PrState::Merged
     }
@@ -596,7 +590,8 @@ query($owner: String!, $name: String!, $after: String) {{
         Ok(data.repository.pull_requests.into())
     }
 
-    /// A single pull request, with its description, CI checks and the tip of its base branch.
+    /// A single pull request, with its description and the tip of its base branch, see
+    /// [`Github::checks`] for its CI checks.
     #[tracing::instrument(name = "github: pull request", skip_all)]
     pub async fn view(&self, name_with_owner: &str, number: u64) -> Result<PullRequest> {
         #[derive(Deserialize)]
@@ -615,7 +610,7 @@ query($owner: String!, $name: String!, $after: String) {{
                     r#"
 query($owner: String!, $name: String!) {{
   repository(owner: $owner, name: $name) {{ pullRequest(number: {number}) {{
-    ...Pr bodyHTML baseRef {{ target {{ oid }} }} {CHECK_FIELDS}
+    ...Pr bodyHTML baseRef {{ target {{ oid }} }}
   }} }}
 }}"#
                 ),
@@ -625,7 +620,7 @@ query($owner: String!, $name: String!) {{
         Ok(data.repository.pull_request)
     }
 
-    /// The latest commit of a pull request and its CI checks, cheaper to fetch than [`Github::view`].
+    /// The latest commit of a pull request and its CI checks.
     #[tracing::instrument(name = "github: checks", skip_all)]
     pub async fn checks(&self, name_with_owner: &str, number: u64) -> Result<Head> {
         #[derive(Deserialize)]
