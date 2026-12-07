@@ -1087,7 +1087,8 @@ fn pr_top(repo: &RepoId, pr: &github::PullRequest, lines: rukiew_core::LineCount
     };
     let lines = html::line_counts(lines);
     let feedback = if pr.is_merged() {
-        format!(r#"<div class="total">{lines}</div>"#)
+        // in place of the buttons, so the total is where it is on an open PR
+        format!(r#"<div class="merged-row"><span class="merged">Merged</span>{lines}</div>"#)
     } else {
         format!(
             r#"<form class="feedback" data-url="{}/pr/{}/action" data-head="{}"><textarea name="feedback" rows="3" placeholder="Feedback"></textarea><div class="buttons"><button type="button" class="close" data-action="close">Close</button><button type="button" class="reject" data-action="request-changes">Reject</button><button type="button" data-action="comment">Feedback</button><button type="button" class="approve" data-action="approve">Approve</button><button type="button" class="merge" data-action="merge">Merge</button><span class="outcome"></span>{lines}</div></form>"#,

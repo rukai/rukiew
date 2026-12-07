@@ -659,9 +659,25 @@ form.feedback button.merge:hover { background: #1a7f37; }
 form.feedback button:disabled { opacity: 0.5; cursor: default; }
 
 /* at the right edge of the feedback box, after any outcome */
-form.feedback .counts { margin-left: auto; }
+form.feedback .counts, .merged-row .counts { margin-left: auto; }
 
-/* the lines a review adds and removes, where there are no feedback buttons to show them by */
+/* a merged PR's row in place of the feedback box's buttons */
+.merged-row {
+  display: flex;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.merged-row .merged {
+  padding: 4px 12px;
+  border: 1px solid #8250df;
+  border-radius: 6px;
+  background: #8250df;
+  color: #fff;
+  font-weight: 600;
+}
+
+/* the lines a branch adds and removes, at the top of its review */
 .total { margin-bottom: 12px; }
 
 .outcome { color: var(--muted); }

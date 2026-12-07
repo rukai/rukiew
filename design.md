@@ -387,8 +387,8 @@ Pages:
       Reject and Feedback need some feedback, Approve does not.
     * Close closes the PR without merging and Merge merges it, both after asking for confirmation, and both leave the feedback, if any, as a comment.
       Merge uses the merge method GitHub offers the user first on the repo, and is refused when commits were pushed after the page loaded, so only what was reviewed is merged.
-    * A merged PR has no feedback box.
-    * The total lines the PR adds and removes are shown to the right of the Merge button, or in its place on a merged PR.
+    * A merged PR has no feedback box, a purple Merged badge stands in place of its buttons.
+    * The total lines the PR adds and removes are shown at the right of the row of buttons, or of the Merged badge, lined up with the edge of the feedback box.
   * The left pane lists the CI checks of the PR's latest commit between the PR's details and the tree of changes, each linking to its details and marked as passed, failed, running or skipped.
     Until GitHub answers with them, the list says they are loading.
     The list refreshes itself without reloading the page: every 15 seconds while a check is running, otherwise every minute while the PR is open, and never while the tab is hidden.
