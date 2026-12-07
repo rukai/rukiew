@@ -234,8 +234,19 @@ document.addEventListener("click", async (event) => {
     outcome.textContent = actionDone[action];
     outcome.classList.add("done");
     if (action === "merge") {
-      // nothing more can be done to a merged pull request
-      form.replaceChildren(outcome);
+      // nothing more can be done to a merged pull request: shown as a merged one is, see `pr_top`
+      const row = document.createElement("div");
+      row.className = "merged-row";
+      const merged = document.createElement("span");
+      merged.className = "merged";
+      merged.textContent = "Merged";
+      row.append(merged);
+      const counts = form.querySelector(".counts");
+      if (counts) {
+        row.append(counts);
+      }
+      form.replaceWith(row);
+      return;
     }
   } catch (error) {
     outcome.textContent = `Failed: ${error.message}`;
