@@ -1,7 +1,11 @@
 :root {
+  color-scheme: light dark;
+  --fg: #1f2328;
+  --bg: #fff;
   --border: #d0d7de;
   --muted: #59636e;
   --pane: #f6f8fa;
+  --hover: #e7ecf0;
   --link: #0969da;
   --add-line: #e6ffec;
   --add-word: #abf2bc;
@@ -10,6 +14,66 @@
   --mix: #9a6700;
   --elided: #f1f8ff;
   --reviewed: #f3f0fa;
+  /* text and borders */
+  --green: #1a7f37;
+  --red: #cf222e;
+  --purple: #8250df;
+  --pending: #bf8700;
+  /* backgrounds under white text */
+  --green-fill: #1a7f37;
+  --red-fill: #cf222e;
+  --red-fill-hover: #a40e26;
+  --merge: #1f883d;
+  --merge-hover: #1a7f37;
+  --warn-bg: #fff8c5;
+  --warn-border: #d4a72c;
+  --warn-fg: #7d4e00;
+  --fail-bg: #ffebe9;
+  --fail-border: #ff8182;
+  --fail-fg: #82071e;
+  --tab-active: #fd8c73;
+  --dot-other: #afb8c1;
+  --dot-failing: #e5534b;
+  --dot-merged: #a371f7;
+}
+
+/* follows the browser's setting, there is deliberately no way to override it */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fg: #e6edf3;
+    --bg: #0d1117;
+    --border: #3d444d;
+    --muted: #9198a1;
+    --pane: #151b23;
+    --hover: #262c36;
+    --link: #4493f8;
+    --add-line: rgba(46, 160, 67, 0.15);
+    --add-word: rgba(46, 160, 67, 0.4);
+    --del-line: rgba(248, 81, 73, 0.1);
+    --del-word: rgba(248, 81, 73, 0.4);
+    --mix: #d29922;
+    --elided: rgba(56, 139, 253, 0.1);
+    --reviewed: rgba(163, 113, 247, 0.1);
+    --green: #3fb950;
+    --red: #f85149;
+    --purple: #a371f7;
+    --pending: #d29922;
+    --green-fill: #238636;
+    --red-fill: #da3633;
+    --red-fill-hover: #b62324;
+    --merge: #238636;
+    --merge-hover: #2ea043;
+    --warn-bg: rgba(187, 128, 9, 0.15);
+    --warn-border: rgba(187, 128, 9, 0.4);
+    --warn-fg: #d29922;
+    --fail-bg: rgba(248, 81, 73, 0.1);
+    --fail-border: rgba(248, 81, 73, 0.4);
+    --fail-fg: #ffa198;
+    --tab-active: #f78166;
+    --dot-other: #656c76;
+    --dot-failing: #da3633;
+    --dot-merged: #8957e5;
+  }
 }
 
 html, body {
@@ -21,8 +85,8 @@ body {
   display: flex;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
   font-size: 14px;
-  color: #1f2328;
-  background: #fff;
+  color: var(--fg);
+  background: var(--bg);
 }
 
 /* left pane */
@@ -55,7 +119,7 @@ nav .tabs a {
 }
 
 nav .tabs a.active {
-  border-bottom-color: #fd8c73;
+  border-bottom-color: var(--tab-active);
   color: inherit;
   font-weight: 600;
 }
@@ -110,9 +174,9 @@ nav ul.checks a {
   font-weight: bold;
 }
 
-.ck.pass { color: #1a7f37; }
-.ck.fail { color: #cf222e; }
-.ck.pending { color: #bf8700; animation: pulse 1.2s ease-in-out infinite; }
+.ck.pass { color: var(--green); }
+.ck.fail { color: var(--red); }
+.ck.pending { color: var(--pending); animation: pulse 1.2s ease-in-out infinite; }
 .ck.skipped { color: var(--muted); }
 
 @keyframes pulse {
@@ -141,7 +205,7 @@ nav a {
 }
 
 nav a:hover {
-  background: #e7ecf0;
+  background: var(--hover);
 }
 
 nav li.file {
@@ -158,7 +222,7 @@ nav li.module > a, nav li.item > a {
 }
 
 nav li.reviewed a { opacity: 0.55; }
-nav li.reviewed > a::after { content: " ✓"; color: #1a7f37; }
+nav li.reviewed > a::after { content: " ✓"; color: var(--green); }
 
 nav li.heading {
   padding: 4px 6px 2px;
@@ -173,12 +237,12 @@ nav li.empty {
 }
 
 nav li.repo.active > a {
-  background: #e7ecf0;
+  background: var(--hover);
   font-weight: 600;
 }
 
-nav a.add { color: #1a7f37; }
-nav a.del { color: #cf222e; }
+nav a.add { color: var(--green); }
+nav a.del { color: var(--red); }
 
 .mark {
   display: inline-block;
@@ -197,8 +261,8 @@ nav a.del { color: #cf222e; }
 
 /* lines added and removed, such as `+12 -3` */
 .counts { font-weight: normal; white-space: nowrap; }
-.counts .add { color: #1a7f37; }
-.counts .del { color: #cf222e; }
+.counts .add { color: var(--green); }
+.counts .del { color: var(--red); }
 
 /* main review area */
 
@@ -255,8 +319,8 @@ section.file > h2:has(button.rv-file) {
   gap: 4px;
 }
 
-section.file > h2.add::after { content: " added"; color: #1a7f37; font-weight: normal; }
-section.file > h2.del::after { content: " removed"; color: #cf222e; font-weight: normal; }
+section.file > h2.add::after { content: " added"; color: var(--green); font-weight: normal; }
+section.file > h2.del::after { content: " removed"; color: var(--red); font-weight: normal; }
 
 .code {
   overflow-x: auto;
@@ -291,8 +355,8 @@ section.file > h2.del::after { content: " removed"; color: #cf222e; font-weight:
 
 .r.add { background: var(--add-line); }
 .r.del { background: var(--del-line); }
-.r.add .p { color: #1a7f37; }
-.r.del .p { color: #cf222e; }
+.r.add .p { color: var(--green); }
+.r.del .p { color: var(--red); }
 .r.mix .p { color: var(--mix); font-weight: bold; }
 .r.mix .add { background: var(--add-word); border-radius: 2px; }
 .r.mix .del { background: var(--del-word); border-radius: 2px; }
@@ -315,7 +379,7 @@ button.x {
   padding: 0 6px;
   border: 1px solid var(--border);
   border-radius: 4px;
-  background: #fff;
+  background: var(--bg);
   color: var(--link);
   font: 11px/16px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   cursor: pointer;
@@ -349,7 +413,7 @@ button.rv {
   padding: 0 6px;
   border: 1px solid var(--border);
   border-radius: 4px;
-  background: #fff;
+  background: var(--bg);
   color: var(--muted);
   font: 11px/16px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   cursor: pointer;
@@ -361,8 +425,8 @@ button.rv {
 }
 
 button.rv:hover {
-  border-color: #1a7f37;
-  color: #1a7f37;
+  border-color: var(--green);
+  color: var(--green);
 }
 
 /* after the heading's "added" or "removed", at its right end. 30px tall, reaching 2px into the
@@ -373,19 +437,19 @@ button.rv-file {
   padding: 0 16px;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: #fff;
+  background: var(--bg);
   color: var(--muted);
   font: 500 14px/28px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   cursor: pointer;
 }
 
 button.rv-file:hover {
-  border-color: #1a7f37;
-  color: #1a7f37;
+  border-color: var(--green);
+  color: var(--green);
 }
 
 #reviewed button.rv {
-  color: #1a7f37;
+  color: var(--green);
 }
 
 #reviewed {
@@ -404,9 +468,9 @@ button.rv-file:hover {
 
 .error {
   padding: 10px 12px;
-  background: #fff8c5;
-  border-bottom: 1px solid #d4a72c;
-  color: #7d4e00;
+  background: var(--warn-bg);
+  border-bottom: 1px solid var(--warn-border);
+  color: var(--warn-fg);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-size: 16px;
   font-weight: 600;
@@ -457,7 +521,7 @@ button.load-more {
 }
 
 button.load-more:hover {
-  background: #e7ecf0;
+  background: var(--hover);
 }
 
 a.pr:hover {
@@ -475,18 +539,18 @@ a.pr:hover {
   margin: -1px;
 }
 .dot circle {
-  stroke: #1f2328;
+  stroke: var(--fg);
   stroke-width: 1.5;
 }
-.dot.s-other circle { fill: #afb8c1; }
+.dot.s-other circle { fill: var(--dot-other); }
 /* 12 dashes, pathLength="12" spaces them evenly */
 .dot.s-draft circle {
-  fill: #fff;
+  fill: var(--bg);
   stroke-dasharray: 0.55 0.45;
 }
-.dot.s-approved circle { fill: #1a7f37; }
-.dot.s-failing circle { fill: #e5534b; }
-.dot.s-merged circle { fill: #a371f7; }
+.dot.s-approved circle { fill: var(--green-fill); }
+.dot.s-failing circle { fill: var(--dot-failing); }
+.dot.s-merged circle { fill: var(--dot-merged); }
 
 a.pr .num {
   color: var(--muted);
@@ -507,10 +571,10 @@ a.pr .note {
 
 .failure {
   padding: 12px 16px;
-  background: #ffebe9;
-  border: 1px solid #ff8182;
+  background: var(--fail-bg);
+  border: 1px solid var(--fail-border);
   border-radius: 6px;
-  color: #82071e;
+  color: var(--fail-fg);
   white-space: pre-wrap;
 }
 
@@ -535,17 +599,17 @@ pre.command {
 button.danger {
   margin-top: 12px;
   padding: 5px 12px;
-  border: 1px solid #cf222e;
+  border: 1px solid var(--red);
   border-radius: 6px;
-  background: #fff;
-  color: #cf222e;
+  background: var(--bg);
+  color: var(--red);
   font: inherit;
   font-weight: 600;
   cursor: pointer;
 }
 
 button.danger:hover {
-  background: #cf222e;
+  background: var(--red-fill);
   color: #fff;
 }
 
@@ -559,10 +623,10 @@ section.pr-top {
 .new-commits {
   margin-bottom: 8px;
   padding: 8px 12px;
-  background: #fff8c5;
-  border: 1px solid #d4a72c;
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
   border-radius: 6px;
-  color: #7d4e00;
+  color: var(--warn-fg);
 }
 
 .new-commits a {
@@ -645,17 +709,17 @@ form.feedback button {
   cursor: pointer;
 }
 
-form.feedback button:hover { background: #e7ecf0; }
-form.feedback button.close { border-color: #cf222e; background: #cf222e; color: #fff; }
-form.feedback button.close:hover { background: #a40e26; }
-form.feedback button.reject { border-color: #cf222e; color: #cf222e; background: #fff; }
-form.feedback button.reject:hover { background: #cf222e; color: #fff; }
-form.feedback button.approve { border-color: #1a7f37; color: #1a7f37; background: #fff; }
-form.feedback button.approve:hover { background: #1a7f37; color: #fff; }
-form.feedback button.update { border-color: #1a7f37; color: #1a7f37; background: #fff; }
-form.feedback button.update:hover { background: #1a7f37; color: #fff; }
-form.feedback button.merge { border-color: #1a7f37; background: #1f883d; color: #fff; }
-form.feedback button.merge:hover { background: #1a7f37; }
+form.feedback button:hover { background: var(--hover); }
+form.feedback button.close { border-color: var(--red-fill); background: var(--red-fill); color: #fff; }
+form.feedback button.close:hover { background: var(--red-fill-hover); }
+form.feedback button.reject { border-color: var(--red); color: var(--red); background: var(--bg); }
+form.feedback button.reject:hover { background: var(--red-fill); color: #fff; }
+form.feedback button.approve { border-color: var(--green); color: var(--green); background: var(--bg); }
+form.feedback button.approve:hover { background: var(--green-fill); color: #fff; }
+form.feedback button.update { border-color: var(--green); color: var(--green); background: var(--bg); }
+form.feedback button.update:hover { background: var(--green-fill); color: #fff; }
+form.feedback button.merge { border-color: var(--merge); background: var(--merge); color: #fff; }
+form.feedback button.merge:hover { border-color: var(--merge-hover); background: var(--merge-hover); }
 form.feedback button:disabled { opacity: 0.5; cursor: default; }
 
 /* at the right edge of the feedback box, after any outcome */
@@ -670,9 +734,9 @@ form.feedback .counts, .merged-row .counts { margin-left: auto; }
 
 .merged-row .merged {
   padding: 4px 12px;
-  border: 1px solid #8250df;
+  border: 1px solid var(--purple);
   border-radius: 6px;
-  background: #8250df;
+  background: var(--purple);
   color: #fff;
   font-weight: 600;
 }
@@ -681,5 +745,5 @@ form.feedback .counts, .merged-row .counts { margin-left: auto; }
 .total { margin-bottom: 12px; }
 
 .outcome { color: var(--muted); }
-.outcome.done { color: #1a7f37; }
-.outcome.failed { color: #cf222e; white-space: pre-wrap; }
+.outcome.done { color: var(--green); }
+.outcome.failed { color: var(--red); white-space: pre-wrap; }

@@ -18,6 +18,7 @@
     * each file is headed by its file path
   * module item display
     * Basic look of syntax should be like github - syntax highlighting + background color indicates added/removed
+  * light or dark colors follow the browser's `prefers-color-scheme`, with no way to override it in rukiew
     * no line numbers, it would get in the way of the structural diffing
     * a single column diff, laid out as described in [Diff rules](#diff-rules)
 * Structural support for rust but basic diff support for all other files
