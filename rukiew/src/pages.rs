@@ -869,7 +869,7 @@ fn pr_link(repo: &RepoId, pr: &github::PullRequest, prefix: &str, details: &str)
         github::Status::Other => ("s-other", "Open"),
     };
     format!(
-        r#"<a class="pr" href="{}/pr/{number}"><svg class="dot {class}" viewBox="-1 -1 22 22"><title>{label}</title><circle cx="10" cy="10" r="9" pathLength="16"/></svg><div><div><span class="num">{prefix}#{number}</span> {title}{draft}</div><div class="note">{details}</div></div></a>"#,
+        r#"<a class="pr" href="{}/pr/{number}"><svg class="dot {class}" viewBox="-1 -1 22 22"><title>{label}</title><circle cx="10" cy="10" r="9" pathLength="12"/></svg><div><div><span class="num">{prefix}#{number}</span> {title}{draft}</div><div class="note">{details}</div></div></a>"#,
         repo.href(),
         number = pr.number,
         title = escape(&pr.title),

@@ -453,12 +453,10 @@ a.pr:hover {
   stroke-width: 1.5;
 }
 .dot.s-other circle { fill: #afb8c1; }
-/* 16 round dots, pathLength="16" spaces them evenly */
+/* 12 dashes, pathLength="12" spaces them evenly */
 .dot.s-draft circle {
   fill: #fff;
-  stroke-width: 2;
-  stroke-dasharray: 0 1;
-  stroke-linecap: round;
+  stroke-dasharray: 0.55 0.45;
 }
 .dot.s-approved circle { fill: #1a7f37; }
 .dot.s-failing circle { fill: #e5534b; }
