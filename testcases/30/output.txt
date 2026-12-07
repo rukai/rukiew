@@ -68,7 +68,7 @@
 +            /// Nextest profile to use
 +            #[arg(long, short = 'P', env = "NEXTEST_PROFILE")]
 +            profile: Option<String>,
-
++
              /// File to write archive to
              #[arg(…)]
              archive_file: Utf8PathBuf,
@@ -126,7 +126,7 @@
 +            let profile = self
 +                .load_profile(profile_name, &config)?
 +                .apply_build_platforms(&build_platforms);
-
++
              let mut reporter = ArchiveReporter::new(self.output.verbose);
              …
              archive_to_file(
@@ -244,13 +244,13 @@
 -    #[test]
 -    fn test_run_from_archive() {
 -        set_env_vars();
-
+-
 -        let custom_target_dir = Utf8TempDir::new().unwrap();
 -        let custom_target_path = custom_target_dir.path();
 -        let p = TempProject::new_custom_target_dir(custom_target_path).unwrap();
-
+-
 -        let archive_file = p.temp_root().join("my-archive.tar.zst");
-
+-
 -        // Write the archive to the archive_file above.
 -        _ = CargoNextestCli::new()
 -            .args([
@@ -265,14 +265,14 @@
 -                "--all-targets",
 -            ])
 -            .output();
-
+-
 -        // Remove the old source and target directories to ensure that any tests that refer to files within
 -        // it fail.
 -        std::fs::remove_dir_all(p.workspace_root()).unwrap();
 -        std::fs::remove_dir_all(p.target_dir()).unwrap();
-
+-
 -        let p2 = TempProject::new().unwrap();
-
+-
 -        let output = CargoNextestCli::new()
 -            .args([
 -                "run",
@@ -283,7 +283,7 @@
 -            ])
 -            .unchecked(true)
 -            .output();
-
+-
 -        assert_eq!(
 -            output.exit_code,
 -            Some(NextestExitCode::TEST_RUN_FAILED),
@@ -295,16 +295,16 @@
 +    #[test]
 +    fn test_run_from_archive_with_no_includes() {
 +        set_env_vars();
-
++
 +        let (_p1, archive_file) = create_archive("");
 +        let (_p2, extracted_target) = run_archive(&archive_file);
-
++
 +        let expected_path = extracted_target
 +            .join("application-data")
 +            .join("foo")
 +            .join("bar")
 +            .join("some_file.txt");
-
++
 +        assert!(
 +            !Utf8Path::new(&expected_path)
 +                .join("application-data")
@@ -316,7 +316,7 @@
 +    #[test]
 +    fn test_run_from_archive_with_includes() {
 +        set_env_vars();
-
++
 +        let config = r#"
 +    [profile.default]
 +    archive-include = [
@@ -325,13 +325,13 @@
 +    ]"#;
 +        let (_p1, archive_file) = create_archive(config);
 +        let (_p2, extracted_target) = run_archive(&archive_file);
-
++
 +        let expected_path = extracted_target
 +            .join("application-data")
 +            .join("foo")
 +            .join("bar")
 +            .join("some_file.txt");
-
++
 +        let contents = std::fs::read_to_string(expected_path).expect("extra file written to archive");
 +        assert_eq!(contents, "a test string");
 +    }
@@ -340,10 +340,10 @@
 +        let custom_target_dir = Utf8TempDir::new().unwrap();
 +        let custom_target_path = custom_target_dir.path();
 +        let p = TempProject::new_custom_target_dir(custom_target_path).unwrap();
-
++
 +        let config_path = p.workspace_root().join(".config/nextest.toml");
 +        std::fs::write(config_path, config_contents).unwrap();
-
++
 +        // setup extra file to include
 +        let test_dir = p
 +            .target_dir()
@@ -353,9 +353,9 @@
 +        let test_file = test_dir.join("some_file.txt");
 +        std::fs::create_dir_all(test_dir).unwrap();
 +        std::fs::write(test_file, "a test string").unwrap();
-
++
 +        let archive_file = p.temp_root().join("my-archive.tar.zst");
-
++
 +        // Write the archive to the archive_file above.
 +        _ = CargoNextestCli::new()
 +            .args([
@@ -370,12 +370,12 @@
 +                "--all-targets",
 +            ])
 +            .output();
-
++
 +        // Remove the old source and target directories to ensure that any tests that refer to files within
 +        // it fail.
 +        std::fs::remove_dir_all(p.workspace_root()).unwrap();
 +        std::fs::remove_dir_all(p.target_dir()).unwrap();
-
++
 +        // project is included in return value to keep tempdirs alive
 +        (p, archive_file)
 +    }
@@ -384,7 +384,7 @@
 +        let p2 = TempProject::new().unwrap();
 +        let extract_to = p2.workspace_root().join("extract_to");
 +        std::fs::create_dir_all(&extract_to).unwrap();
-
++
 +        let output = CargoNextestCli::new()
 +            .args([
 +                "run",
@@ -397,14 +397,14 @@
 +            ])
 +            .unchecked(true)
 +            .output();
-
++
 +        assert_eq!(
 +            output.exit_code,
 +            Some(NextestExitCode::TEST_RUN_FAILED),
 +            "correct exit code for command\n{output}"
 +        );
 +        check_run_output(&output.stderr, true);
-
++
 +        // project is included in return value to keep tempdirs alive
 +        (p2, extract_to.join("target"))
 +    }
@@ -488,22 +488,22 @@
 +                    { path = "foo", relative-to = "target" },
 +                    { path = "bar", relative-to = "target" },
 +                ]
-
++
 +                [profile.profile1]
 +                archive-include = [
 +                    { path = "baz", relative-to = "target" },
 +                ]
-
++
 +                [profile.profile2]
 +                archive-include = []
-
++
 +                [profile.profile3]
 +            "#};
-
++
 +            let workspace_dir = tempdir().unwrap();
-
++
 +            let graph = temp_workspace(workspace_dir.path(), config_contents);
-
++
 +            let config = NextestConfig::from_sources(
 +                graph.workspace().root(),
 +                &graph,
@@ -530,7 +530,7 @@
 +                ],
 +                "default matches"
 +            );
-
++
 +            assert_eq!(
 +                config
 +                    .profile("profile1")
@@ -543,7 +543,7 @@
 +                }],
 +                "profile1 matches"
 +            );
-
++
 +            assert_eq!(
 +                config
 +                    .profile("profile2")
@@ -553,7 +553,7 @@
 +                &vec![],
 +                "profile2 matches"
 +            );
-
++
 +            assert_eq!(
 +                config
 +                    .profile("profile3")
@@ -602,9 +602,9 @@
 +        fn parse_invalid(config_contents: &str, expected_message: &str) {
 +            let workspace_dir = tempdir().unwrap();
 +            let workspace_path: &Utf8Path = workspace_dir.path();
-
++
 +            let graph = temp_workspace(workspace_path, config_contents);
-
++
 +            let config_err = NextestConfig::from_sources(
 +                graph.workspace().root(),
 +                &graph,
@@ -613,7 +613,7 @@
 +                &Default::default(),
 +            )
 +            .expect_err("config expected to be invalid");
-
++
 +            let message = match config_err.kind() {
 +                ConfigParseErrorKind::DeserializeError(path_error) => match path_error.inner() {
 +                    ConfigError::Message(message) => message,
@@ -627,7 +627,7 @@
 +                    );
 +                }
 +            };
-
++
 +            assert!(
 +                message.contains(expected_message),
 +                "expected message: {expected_message}\nactual message: {message}"
@@ -808,7 +808,7 @@
 +                .filter_map(|include| {
 +                    let src_path = target_dir.join(&include.path);
 +                    let src_path = self.path_mapper.map_binary(src_path);
-
++
 +                    if src_path.exists() {
 +                        Some((include, src_path))
 +                    } else {
@@ -821,7 +821,7 @@
 +                    }
 +                })
 +                .collect();
-
++
 +            // Write all discovered binaries into the archive.
              for binary in &self.binary_list.rust_binaries {
                  …
@@ -860,7 +860,7 @@
 +                    self.append_path_recursive(&rel_path, &src_path)?;
 +                }
 +            }
-
++
              // Finish writing the archive.
              let encoder = self
                  .builder
@@ -905,7 +905,7 @@
 +                    self.append_file(src, &dest)?;
 +                }
 +            }
-
++
 +            Ok(())
 +        }
 

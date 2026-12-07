@@ -59,6 +59,11 @@ Cargo.lock
     A match arm whose body is a block on one side only is compared by the value of the block.
 * Formatting only tokens are disregarded when checking for differences.
   These are whitespace, newlines and tokens that rustfmt adds or removes when reformatting, such as trailing commas when a list is split over multiple lines.
+  * Blank lines are the exception: rustfmt keeps them, so a blank line added or removed within an item, such as between the statements of a function or the fields of a struct, is shown as a `+` or `-` row.
+    Blank lines are compared by how many there are between each pair of kept tokens, the first ones in the new version are the kept ones.
+    * A removed blank line goes where the old code after it is placed.
+    * The blank lines between the items of an unordered scope are not marked, as items are not diffed by position.
+      This includes the blank lines between the items of a wholly added or removed impl block, trait or inline module.
 * List separators never create noise in the diff.
   A separator is counted as part of the element added or removed next to it, so it is never marked on its own.
   * When a removed element is given its own row in a vertical list, it is shown with a trailing separator to match its siblings.

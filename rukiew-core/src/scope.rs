@@ -651,14 +651,8 @@ impl<'a> World<'a> {
             None => &plan.old[e.old.unwrap()],
         };
         let (change, body) = match &e.status {
-            Status::Added => (
-                ItemChange::Added,
-                ItemBody::Rows(whole_rows(it.src, it.range.clone(), SpanKind::Added, 0)),
-            ),
-            Status::Removed => (
-                ItemChange::Removed,
-                ItemBody::Rows(whole_rows(it.src, it.range.clone(), SpanKind::Removed, 0)),
-            ),
+            Status::Added => (ItemChange::Added, whole_item(it, SpanKind::Added)),
+            Status::Removed => (ItemChange::Removed, whole_item(it, SpanKind::Removed)),
             Status::MovedIn(from) => (
                 ItemChange::Moved { from: from.clone() },
                 render_compact(it).body,
@@ -772,6 +766,29 @@ impl<'a> World<'a> {
         };
         ItemBody::Rows(rows)
     }
+}
+
+/// A wholly added or removed item.
+/// Its blank lines are marked, except those between the items of an unordered scope within it,
+/// which are not marked between the items of a kept scope either.
+fn whole_item(it: &Item, kind: SpanKind) -> ItemBody {
+    let mut scope_lines = HashSet::new();
+    it.scope_lines(&mut scope_lines);
+    let first = it.first_line();
+    let rows = whole_rows(it.src, it.range.clone(), kind, 0)
+        .into_iter()
+        .enumerate()
+        .map(|(i, row)| match row {
+            Row::Line(l)
+                if l.spans.iter().all(|s| s.text.is_empty())
+                    && scope_lines.contains(&(first + i)) =>
+            {
+                Row::Blank
+            }
+            row => row,
+        })
+        .collect();
+    ItemBody::Rows(rows)
 }
 
 /// An unchanged item with the contents of its body behind a `…`.
