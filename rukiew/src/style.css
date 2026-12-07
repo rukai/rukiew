@@ -444,6 +444,8 @@ a.pr:hover {
   flex: none;
   width: 20px;
   height: 20px;
+  /* the draft's dots reach the edge of the viewBox */
+  overflow: visible;
 }
 .dot circle {
   stroke: #1f2328;
