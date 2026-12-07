@@ -658,7 +658,8 @@ form.feedback button.merge { border-color: #1a7f37; background: #1f883d; color: 
 form.feedback button.merge:hover { background: #1a7f37; }
 form.feedback button:disabled { opacity: 0.5; cursor: default; }
 
-form.feedback .counts { margin-left: 4px; }
+/* at the right edge of the feedback box, after any outcome */
+form.feedback .counts { margin-left: auto; }
 
 /* the lines a review adds and removes, where there are no feedback buttons to show them by */
 .total { margin-bottom: 12px; }
