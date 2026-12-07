@@ -156,6 +156,23 @@ nav li.module > a, nav li.item > a {
 nav li.reviewed a { opacity: 0.55; }
 nav li.reviewed > a::after { content: " ✓"; color: #1a7f37; }
 
+nav li.heading {
+  padding: 4px 6px 2px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+nav li.empty {
+  padding: 1px 6px;
+  color: var(--muted);
+}
+
+nav li.repo.active > a {
+  background: #e7ecf0;
+  font-weight: 600;
+}
+
 nav a.add { color: #1a7f37; }
 nav a.del { color: #cf222e; }
 
@@ -409,14 +426,10 @@ a.pr {
   text-decoration: none;
 }
 
-/* every row after the first, including the first of the hidden rows */
-.list a.pr ~ a.pr,
-.list a.pr ~ .more,
-.more a.pr ~ a.pr {
+.list a.pr ~ a.pr {
   border-top: 1px solid var(--border);
 }
 
-button.show-more,
 button.load-more {
   margin-top: 8px;
   padding: 4px 12px;
@@ -429,7 +442,6 @@ button.load-more {
   cursor: pointer;
 }
 
-button.show-more:hover,
 button.load-more:hover {
   background: #e7ecf0;
 }

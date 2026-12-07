@@ -366,7 +366,10 @@ GitHub is accessed through the [GitHub CLI](https://cli.github.com) `gh`, so ruk
 
 Pages:
 
-* `/` lists the user's open PRs on all of GitHub, those created by the user and those requesting the user's review, followed by the registered repos.
+* `/` lists the user's open PRs on all of GitHub, those created by the user and those requesting the user's review.
+* The left pane of `/` and `/repo/<owner>/<name>` lists the registered repos, highlighting the repo being viewed.
+  * The left pane holds only the tabs and the list, so the list does not move when navigating between these pages.
+  * When the repo being viewed is out of view in the list, the pane scrolls to show it as the first entry, or as near the top as the pane can scroll.
   * Repos registered to the same local clone are shown as one entry, named after the repo that is not a fork, as a clone often has remotes for both a repo and the user's fork of it.
     When that does not decide, the repo at the `origin` remote is used, then the first remote alphabetically.
 * `/repo/<owner>/<name>` lists a registered repo's 10 most recently updated open or merged PRs, followed by its local branches.
@@ -389,7 +392,7 @@ Pages:
   * Descriptions are written by anyone, so pages only run scripts served by rukiew itself, enforced with a Content-Security-Policy.
 * `/repo/<owner>/<name>/branch/<branch>` reviews a local branch against the merge base with main/master.
   The checked out branch includes uncommitted changes.
-* A review page's left pane is headed by `Home | <repo name>` links.
+* A review page's left pane is headed by `Home | <repo name>` links, with `<repo name>` highlighted as on the repo's own page.
 
 Reviewing needs a local clone, so rukiew must be told where each repo's clone is:
 

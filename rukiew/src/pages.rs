@@ -1,7 +1,9 @@
 //! The pages served by rukiew:
 //!
-//! * `/`: the user's open pull requests on all of GitHub, and the registered repos.
+//! * `/`: the user's open pull requests on all of GitHub.
 //! * `/repo/<owner>/<name>`: a registered repo's most recently updated open and merged pull requests, and its local branches.
+//!
+//! The left pane of both lists the registered repos.
 //! * `/repo/<owner>/<name>/pr/<number>`: the review of a pull request.
 //! * `/repo/<owner>/<name>/branch/<branch>`: the review of a local branch against main/master.
 //!
@@ -446,8 +448,6 @@ struct Page {
     title: String,
     /// The repo the page is about, linked next to Home.
     repo: Option<RepoId>,
-    /// Whether the page is the repo's own page, rather than a review within it.
-    repo_active: bool,
     /// What is being shown, at the top of the left pane.
     heading: String,
     /// Below the heading in the left pane: the CI checks of a pull request.
@@ -465,7 +465,6 @@ impl Page {
         Page {
             title: title.to_owned(),
             repo: repo.cloned(),
-            repo_active: false,
             heading: String::new(),
             checks: String::new(),
             tree: String::new(),
@@ -484,10 +483,10 @@ impl Page {
         let home_class = if self.repo.is_none() { "active" } else { "" };
         let mut tabs = format!(r#"<a href="/" class="{home_class}">Home</a>"#);
         if let Some(repo) = &self.repo {
-            let class = if self.repo_active { "active" } else { "" };
+            // the repo's own page and every page within it, such as reviews
             write!(
                 tabs,
-                r#"<a href="{}" class="{class}" title="{}">{}</a>"#,
+                r#"<a href="{}" class="active" title="{}">{}</a>"#,
                 repo.href(),
                 escape(&repo.full()),
                 escape(&repo.name),
@@ -680,7 +679,6 @@ async fn broken_registrations(state: &state::State, repo: &RepoId) -> Vec<String
 
 fn register_page(repo: &RepoId) -> Page {
     let mut page = Page::new(&repo.full(), Some(repo));
-    page.repo_active = true;
     page.main = format!(
         r#"<section class="prs"><h2>{full} is not registered</h2><p>rukiew does not know where your local clone of <a href="https://github.com/{full}">{full}</a> is.
 Run this in the clone, then refresh this page:</p><pre class="command">rukiew --register</pre>
@@ -696,7 +694,6 @@ async fn home_page(github: &github::Github) -> Result<Page> {
     let state = &state;
     let mut page = Page::new("Home", None);
     let mut main = String::new();
-    // the registered repos are still useful when GitHub can not be reached
     let (authored, requested) = tokio::join!(
         github.mine(github::Mine::Authored, None),
         github.mine(github::Mine::ReviewRequested, None),
@@ -716,13 +713,23 @@ async fn home_page(github: &github::Github) -> Result<Page> {
         state,
     );
 
-    main.push_str(r#"<section class="prs"><h2>Repos</h2>"#);
+    page.main = main;
+    page.tree = repo_tree(state, None);
+    Ok(page)
+}
+
+/// The left pane's list of registered repos, one entry per local clone, with `current`'s
+/// clone marked active.
+fn repo_tree(state: &state::State, current: Option<&RepoId>) -> String {
+    let mut out = String::from(r#"<li class="heading">Repos</li>"#);
     if state.repos.is_empty() {
-        main.push_str(
-            r#"<p class="empty">No repos are registered yet. Run <code>rukiew --register</code> in a local clone of a GitHub repo.</p>"#,
+        out.push_str(
+            r#"<li class="empty">No repos are registered yet. Run <code>rukiew --register</code> in a local clone of a GitHub repo.</li>"#,
         );
     }
-    let mut items = Vec::new();
+    let current_path = current
+        .and_then(|repo| state.repo(&repo.full()))
+        .map(|(_, r)| r.path.as_path());
     for clone in state.clones() {
         let Some(repo) = clone
             .primary
@@ -731,21 +738,22 @@ async fn home_page(github: &github::Github) -> Result<Page> {
         else {
             continue;
         };
-        items.push(format!(
-            r#"<a class="pr" href="{}"><div>{}</div><div class="note">{}</div></a>"#,
+        let class = if current_path == Some(clone.path) {
+            "repo active"
+        } else {
+            "repo"
+        };
+        write!(
+            out,
+            r#"<li class="{class}"><a href="{}" title="{}">{}</a></li>"#,
             repo.href(),
-            escape(clone.primary),
             escape(&clone.path.display().to_string()),
-        ));
+            escape(clone.primary),
+        )
+        .unwrap();
     }
-    list(&mut main, &items, Some(HOME_LIMIT));
-    main.push_str("</section>");
-    page.main = main;
-    Ok(page)
+    out
 }
-
-/// How many registered repos are shown on the home page before the user asks for more.
-const HOME_LIMIT: usize = 10;
 
 /// A page of pull requests found by searching all of GitHub, most recently updated first,
 /// with a button to fetch more.
@@ -760,7 +768,7 @@ fn pr_section(
     match page {
         Ok(page) if page.prs.is_empty() => out.push_str(r#"<p class="empty">None.</p>"#),
         Ok(page) => {
-            list(out, &mine_items(&page.prs, state), None);
+            list(out, &mine_items(&page.prs, state));
             more_button(out, &format!("/mine/{}", which.name()), page.next);
         }
         Err(e) => write!(
@@ -827,32 +835,16 @@ fn more_url(base: &str, cursor: &str) -> String {
     format!("{base}?after={}", percent_encode_except(cursor, b"-._~"))
 }
 
-/// A bordered list of links. Past `limit`, the rest are hidden behind a button that shows them.
-fn list(out: &mut String, items: &[String], limit: Option<usize>) {
+/// A bordered list of links.
+fn list(out: &mut String, items: &[String]) {
     if items.is_empty() {
         return;
     }
-    let limit = limit.unwrap_or(usize::MAX);
     out.push_str(r#"<div class="list">"#);
-    for (i, item) in items.iter().enumerate() {
-        if i == limit {
-            // hidden until shown by the button, see app.js
-            out.push_str(r#"<div class="more" hidden>"#);
-        }
+    for item in items {
         out.push_str(item);
     }
-    if items.len() > limit {
-        out.push_str("</div>");
-    }
     out.push_str("</div>");
-    if items.len() > limit {
-        write!(
-            out,
-            r#"<button class="show-more">Show {} more</button>"#,
-            items.len() - limit
-        )
-        .unwrap();
-    }
 }
 
 fn pr_link(repo: &RepoId, pr: &github::PullRequest, prefix: &str, details: &str) -> String {
@@ -986,7 +978,9 @@ fn updated(pr: &github::PullRequest) -> String {
 async fn repo_page(github: &github::Github, repo: &RepoId) -> Result<Page> {
     let state = state::load()?;
     let Some(dir) = clone_of(&state, repo).await? else {
-        return Ok(register_page(repo));
+        let mut page = register_page(repo);
+        page.tree = repo_tree(&state, Some(repo));
+        return Ok(page);
     };
     let branch_dir = dir.clone();
     let full = repo.full();
@@ -995,19 +989,15 @@ async fn repo_page(github: &github::Github, repo: &RepoId) -> Result<Page> {
         blocking(move || Ok(rukiew_core::git::branches(&branch_dir)?)),
     );
     let mut page = Page::new(&repo.full(), Some(repo));
-    page.repo_active = true;
-    page.heading = format!(
-        r#"<b>{}</b><div class="note">{}</div>"#,
-        escape(&repo.full()),
-        escape(&dir.display().to_string())
-    );
+    // the left pane only has the tabs and the repo list, so the list stays put when moving
+    // between the home page and repo pages
     let mut main = String::new();
 
     main.push_str(r#"<section class="prs"><h2>Pull requests</h2>"#);
     match prs {
         Ok(page) if page.prs.is_empty() => main.push_str(r#"<p class="empty">None.</p>"#),
         Ok(page) => {
-            list(&mut main, &repo_items(repo, &page.prs), None);
+            list(&mut main, &repo_items(repo, &page.prs));
             more_button(&mut main, &format!("{}/prs", repo.href()), page.next);
         }
         // the local branches are still useful when GitHub can not be reached
@@ -1041,9 +1031,10 @@ async fn repo_page(github: &github::Github, repo: &RepoId) -> Result<Page> {
             escape(&branch.subject),
         ));
     }
-    list(&mut main, &items, None);
+    list(&mut main, &items);
     main.push_str("</section>");
     page.main = main;
+    page.tree = repo_tree(&state, Some(repo));
     Ok(page)
 }
 
