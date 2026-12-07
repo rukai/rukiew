@@ -97,7 +97,7 @@ pub fn render(review: &Review, reviewed: &BTreeMap<String, String>) -> Page {
 /// The lines added and removed, as `+12 -3` in green and red.
 pub fn line_counts(lines: LineCounts) -> String {
     format!(
-        r#"<span class="lines"><span class="add">+{}</span> <span class="del">-{}</span></span>"#,
+        r#"<span class="counts"><span class="add">+{}</span> <span class="del">-{}</span></span>"#,
         lines.added, lines.removed
     )
 }
@@ -310,13 +310,12 @@ impl Renderer<'_> {
             FileChange::Modified => "",
         };
         let path = escape(&file.path);
-        let lines = line_counts(file.lines);
         let mut parts = FileParts {
             index,
             id: id.clone(),
             change,
             path: path.clone(),
-            lines: lines.clone(),
+            lines: line_counts(file.lines),
             module_id: None,
             header: String::new(),
             units: Vec::new(),
@@ -327,7 +326,7 @@ impl Renderer<'_> {
             FileContent::Rust(module) => {
                 write!(
                     self.tree,
-                    r##"<li class="file"><a href="#{id}" class="{change}" title="{path}"><span class="path">{path}</span>{lines}</a><ul>"##
+                    r##"<li class="file"><a href="#{id}" class="{change}" title="{path}">{path}</a><ul>"##
                 )
                 .unwrap();
                 self.module(module, &file.path, &mut parts);
@@ -346,7 +345,7 @@ impl Renderer<'_> {
                 let class = if reviewed { "file reviewed" } else { "file" };
                 write!(
                     self.tree,
-                    r##"<li class="{class}" data-key="{path}"><a href="#{id}" class="{change}" title="{path}"><span class="path">{path}</span>{lines}</a></li>"##
+                    r##"<li class="{class}" data-key="{path}"><a href="#{id}" class="{change}" title="{path}">{path}</a></li>"##
                 )
                 .unwrap();
                 parts

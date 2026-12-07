@@ -149,21 +149,7 @@ nav li.file {
 }
 
 nav li.file > a {
-  display: flex;
   font-weight: 600;
-}
-
-nav li.file > a > .path {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-nav li.file > a > .lines {
-  flex: none;
-  margin-left: auto;
-  padding-left: 6px;
-  font-size: 11px;
 }
 
 nav li.module > a, nav li.item > a {
@@ -210,9 +196,9 @@ nav a.del { color: #cf222e; }
 }
 
 /* lines added and removed, such as `+12 -3` */
-.lines { font-weight: normal; white-space: nowrap; }
-.lines .add { color: #1a7f37; }
-.lines .del { color: #cf222e; }
+.counts { font-weight: normal; white-space: nowrap; }
+.counts .add { color: #1a7f37; }
+.counts .del { color: #cf222e; }
 
 /* main review area */
 
@@ -269,7 +255,7 @@ section.file > h2:has(button.rv-file) {
   gap: 4px;
 }
 
-section.file > h2 > .lines { margin-left: 8px; }
+section.file > h2 > .counts { margin-left: 8px; }
 
 section.file > h2.add::after { content: " added"; color: #1a7f37; font-weight: normal; }
 section.file > h2.del::after { content: " removed"; color: #cf222e; font-weight: normal; }
@@ -671,6 +657,11 @@ form.feedback button.approve:hover { background: #1a7f37; color: #fff; }
 form.feedback button.merge { border-color: #1a7f37; background: #1f883d; color: #fff; }
 form.feedback button.merge:hover { background: #1a7f37; }
 form.feedback button:disabled { opacity: 0.5; cursor: default; }
+
+form.feedback .counts { margin-left: 4px; }
+
+/* the lines a review adds and removes, where there are no feedback buttons to show them by */
+.total { margin-bottom: 12px; }
 
 .outcome { color: var(--muted); }
 .outcome.done { color: #1a7f37; }
