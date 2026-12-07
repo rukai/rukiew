@@ -78,9 +78,52 @@ fn key(style: Style) -> StyleKey {
     (c.r, c.g, c.b, style.font_style.bits())
 }
 
-/// The CSS declarations of a style.
-fn declarations(out: &mut String, (r, g, b, font): StyleKey) {
+/// The page backgrounds of the light and dark themes, `--bg` in style.css.
+const LIGHT_BG: Rgb = [0xff, 0xff, 0xff];
+const DARK_BG: Rgb = [0x0d, 0x11, 0x17];
+
+/// The least contrast ratio of highlighted text against the page background, WCAG's AAA level.
+/// Some theme colors, such as comments, fall well short of it.
+const MIN_CONTRAST: f64 = 7.0;
+
+type Rgb = [u8; 3];
+
+/// WCAG's relative luminance.
+fn luminance(c: Rgb) -> f64 {
+    let [r, g, b] = c.map(|v| {
+        let v = f64::from(v) / 255.0;
+        if v <= 0.03928 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/// WCAG's contrast ratio, from 1 to 21.
+fn contrast(a: Rgb, b: Rgb) -> f64 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// The color, moved towards black on a light background or white on a dark one until it has
+/// [`MIN_CONTRAST`] against the background.
+fn readable(color: Rgb, bg: Rgb) -> Rgb {
+    let target: f64 = if luminance(bg) > 0.5 { 0.0 } else { 255.0 };
+    (0..=20)
+        .map(|step| {
+            let t = f64::from(step) / 20.0;
+            color.map(|v| (f64::from(v) + (target - f64::from(v)) * t).round() as u8)
+        })
+        .find(|&c| contrast(c, bg) >= MIN_CONTRAST)
+        .unwrap_or(color)
+}
+
+/// The CSS declarations of a style, on the background `bg`.
+fn declarations(out: &mut String, (r, g, b, font): StyleKey, bg: Rgb) {
     use std::fmt::Write;
+    let [r, g, b] = readable([r, g, b], bg);
     write!(out, "color:#{r:02x}{g:02x}{b:02x}").unwrap();
     let font = FontStyle::from_bits_truncate(font);
     if font.contains(FontStyle::BOLD) {
@@ -131,9 +174,12 @@ impl Classes {
             let all = &mut *ALL_CLASSES.lock().unwrap();
             let next = all.ids.len();
             *all.ids.entry(key).or_insert_with(|| {
-                for (css, style) in [(&mut all.light, key.0), (&mut all.dark, key.1)] {
+                for (css, style, bg) in [
+                    (&mut all.light, key.0, LIGHT_BG),
+                    (&mut all.dark, key.1, DARK_BG),
+                ] {
                     css.push_str(&format!(".c{next}{{"));
-                    declarations(css, style);
+                    declarations(css, style, bg);
                     css.push_str("}\n");
                 }
                 next
@@ -234,5 +280,18 @@ mod tests {
             assert!(dark.contains(&format!(".c{class}{{color:#")));
         }
         assert_ne!(light, dark);
+    }
+
+    #[test]
+    fn readable_colors() {
+        for (color, bg) in [
+            ([0x96, 0x98, 0x96], LIGHT_BG),
+            ([0x5c, 0x63, 0x70], DARK_BG),
+        ] {
+            assert!(contrast(color, bg) < MIN_CONTRAST);
+            assert!(contrast(readable(color, bg), bg) >= MIN_CONTRAST);
+        }
+        // already readable colors are kept
+        assert_eq!(readable([0x33, 0x33, 0x33], LIGHT_BG), [0x33, 0x33, 0x33]);
     }
 }
