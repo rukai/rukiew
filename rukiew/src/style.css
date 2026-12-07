@@ -255,8 +255,6 @@ section.file > h2:has(button.rv-file) {
   gap: 4px;
 }
 
-section.file > h2 > .counts { margin-left: 8px; }
-
 section.file > h2.add::after { content: " added"; color: #1a7f37; font-weight: normal; }
 section.file > h2.del::after { content: " removed"; color: #cf222e; font-weight: normal; }
 
